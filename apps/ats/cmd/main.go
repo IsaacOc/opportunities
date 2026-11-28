@@ -14,7 +14,6 @@ import (
 	"github.com/antinvestor/common/v2/servicecatalog"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pitabwire/frame/v2"
-	"github.com/pitabwire/frame/v2/config"
 	"github.com/pitabwire/frame/v2/datastore"
 	"github.com/pitabwire/frame/v2/security"
 	"github.com/pitabwire/frame/v2/setup"
@@ -26,6 +25,8 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/gen/calendar/v1/calendarv1connect"
 	"github.com/stawi-opportunities/opportunities/pkg/calendarclient"
+	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 )
 
 func main() {
@@ -33,11 +34,11 @@ func main() {
 	ctx := context.Background()
 	log := util.Log(ctx)
 
-	cfg, err := config.FromEnv[atsconfig.Config]()
+	cfg, err := oidcboot.Load[atsconfig.Config](ctx)
 	if err != nil {
 		// Never fall back to a zero Config: it drops envDefault values such as
 		// AUTH_REQUIRE_JWT=true and would silently enable header auth.
-		log.WithError(err).Fatal("ats: invalid configuration")
+		log.WithError(err).Fatal("ats: invalid configuration or OIDC discovery failed")
 	}
 	if cfg.Name() == "" {
 		cfg.ServiceName = serviceName
@@ -124,17 +125,10 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		}
 	}
 
-	var productDB *sql.DB
-	if pdb, err := openOptionalSQL(ctx, cfg.ProductDatabaseURL); err != nil {
-		log.WithError(err).Warn("ats: product DB open failed; projection-only publish")
-	} else {
-		productDB = pdb
+	if os.Getenv("ATS_PRODUCT_DATABASE_URL") != "" {
+		log.Warn("ats: ATS_PRODUCT_DATABASE_URL is ignored; the product catalog dual-write was removed (its SQL never matched the product schema)")
 	}
-
-	publisher := business.ProjectionPublisher{
-		Projections: projections,
-		ProductDB:   productDB,
-	}
+	publisher := business.ProjectionPublisher{Projections: projections}
 
 	notifyClient, err := setupNotificationClient(ctx, cfg)
 	if err != nil {
@@ -221,7 +215,11 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		return nil, err
 	}
 	log.Info("ats: Connect API mounted (ats.v1.AtsService, namespace service_ats)")
-	return []frame.Option{frame.WithHTTPHandler(handlers.CORSMiddleware(mux))}, nil
+	origins, err := httpmw.ParseOrigins(cfg.CORSAllowedOrigins)
+	if err != nil {
+		return nil, err
+	}
+	return []frame.Option{frame.WithHTTPHandler(httpmw.CORS(origins, mux))}, nil
 }
 
 func setupCalendarClient(
@@ -232,20 +230,19 @@ func setupCalendarClient(
 	if cfg.CalendarServiceURI == "" {
 		return nil, nil
 	}
-	// Direct HTTP for local/dev (or until servicecatalog ships ServiceCalendar).
+	// Direct: plain dial over Frame's HTTP client (local/dev, or explicitly
+	// requested). With OAuth2 configured that client attaches the app's
+	// token for its OAUTH2_REQUESTED_AUDIENCES, which must include /calendar.
 	if cfg.CalendarDirect || !cfg.AuthRequireJWT {
-		httpClient := svc.HTTPClientManager().Client(ctx)
-		return calendarclient.NewDirectClient(httpClient, cfg.CalendarServiceURI), nil
+		return calendarclient.NewDirectClient(svc.HTTPClientManager().Client(ctx), cfg.CalendarServiceURI), nil
 	}
-	// Mesh path: use ServiceJobs audience as temporary product peer until
-	// antinvestor/common adds ServiceCalendar (CALENDAR_OAUTH_USE_JOBS_AUDIENCE).
-	// Prefer WithoutAuthentication + direct if dial fails.
 	cli, err := calendarclient.NewClient(ctx, cfg, cfg.CalendarServiceURI, cfg.CalendarServiceWorkloadAPITargetPath)
+	if errors.Is(err, calendarclient.ErrNotInCatalog) {
+		util.Log(ctx).Info("ats: service catalog has no calendar entry; dialling calendar with the Frame client (requested audiences must include /calendar)")
+		return calendarclient.NewDirectClient(svc.HTTPClientManager().Client(ctx), cfg.CalendarServiceURI), nil
+	}
 	if err != nil {
-		log := util.Log(ctx)
-		log.WithError(err).Warn("ats: calendar mesh dial failed; trying direct HTTP")
-		httpClient := svc.HTTPClientManager().Client(ctx)
-		return calendarclient.NewDirectClient(httpClient, cfg.CalendarServiceURI), nil
+		return nil, err
 	}
 	return cli, nil
 }

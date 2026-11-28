@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pitabwire/frame/v2"
-	fconfig "github.com/pitabwire/frame/v2/config"
 	"github.com/pitabwire/frame/v2/datastore"
+	"github.com/pitabwire/frame/v2/datastore/pool"
 	"github.com/pitabwire/frame/v2/events"
 	"github.com/pitabwire/frame/v2/security"
 	"github.com/pitabwire/util"
@@ -27,9 +29,11 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/geocode"
+	"github.com/stawi-opportunities/opportunities/pkg/howtoapply"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
+	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
@@ -38,6 +42,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/services"
 	"github.com/stawi-opportunities/opportunities/pkg/setupmode"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
+	"github.com/stawi-opportunities/opportunities/pkg/trustagedefs"
 )
 
 func main() {
@@ -48,15 +53,21 @@ func main() {
 	// to the same log stream as the rest of the service, then exits
 	// with Fatal semantics. A panic on startup works but produces a
 	// goroutine trace in an otherwise-clean log view.
-	cfg, err := fconfig.FromEnv[crawlerconfig.CrawlerConfig]()
+	cfg, err := oidcboot.Load[crawlerconfig.CrawlerConfig](ctx)
 	if err != nil {
-		util.Log(ctx).WithError(err).Fatal("crawler: config parse failed")
+		util.Log(ctx).WithError(err).Fatal("crawler: config or OIDC discovery load failed")
+	}
+	if err := httpmw.ValidateSharedSecret("ADMIN_TOKEN", cfg.AdminToken); err != nil {
+		util.Log(ctx).WithError(err).Fatal("crawler: invalid admin token")
 	}
 
 	// Build Frame options.
 	opts := []frame.Option{
 		frame.WithConfig(&cfg),
 		frame.WithDatastore(),
+	}
+	if dsn := strings.TrimSpace(cfg.ProductDatabaseURL); dsn != "" {
+		opts = append(opts, frame.WithDatastoreConnectionWithName(productPoolName, dsn, false))
 	}
 
 	// Create the Frame service.
@@ -115,11 +126,21 @@ func main() {
 		// migrations or Helm upgrades. Per-source schedules fall back to
 		// the in-process overdue loop when Trustage is down.
 		if cfg.TrustageURL != "" && cfg.TrustageWorkflowsDir != "" {
+			// Rendering errors (unknown namespace, unresolved placeholder,
+			// bad auth mode) are configuration bugs: fail the Job rather
+			// than sync definitions that can never authenticate.
+			renderedDir, renderErr := renderTrustageWorkflows(ctx, &cfg)
+			if renderErr != nil {
+				log.WithError(renderErr).Fatal("trustage workflow definitions could not be rendered")
+			}
 			trustageCli, cliErr := services.NewTrustageWorkflowClient(ctx, &cfg, cfg.TrustageURL)
 			if cliErr != nil {
 				log.WithError(cliErr).Warn("trustage workflow client init failed; continuing after DB migrate")
-			} else if syncErr := workflows.SyncFromDir(ctx, trustageCli, cfg.TrustageWorkflowsDir); syncErr != nil {
+			} else if syncErr := workflows.SyncFromDir(ctx, trustageCli, renderedDir); syncErr != nil {
 				log.WithError(syncErr).Warn("trustage workflow sync failed; continuing after DB migrate")
+			}
+			if rmErr := os.RemoveAll(renderedDir); rmErr != nil {
+				log.WithError(rmErr).Warn("could not remove rendered workflow definitions")
 			}
 		}
 		log.Info("migration complete")
@@ -196,6 +217,8 @@ func main() {
 			BaseURL:             infBase,
 			APIKey:              infKey,
 			Model:               infModel,
+			MaxOutputTokens:     cfg.InferenceMaxOutputTokens,
+			ContextWindowTokens: cfg.InferenceContextTokens,
 			EmbeddingBaseURL:    embBase,
 			EmbeddingAPIKey:     embKey,
 			EmbeddingModel:      embModel,
@@ -392,7 +415,11 @@ func main() {
 	// match the source's live status; a boot reconcile + the
 	// POST /admin/sources/schedules/reconcile backstop heal drift.
 	var scheduleClient service.WorkflowClient
-	if cfg.SourceSchedulesEnabled && cfg.TrustageURL != "" {
+	scheduleTarget, targetErr := resolveScheduleTarget(&cfg)
+	if cfg.SourceSchedulesEnabled && cfg.TrustageURL != "" && targetErr != nil {
+		log.WithError(targetErr).Error("source-schedules: cannot build per-source schedules; per-source schedules disabled")
+	}
+	if cfg.SourceSchedulesEnabled && cfg.TrustageURL != "" && targetErr == nil {
 		if cli, cliErr := services.NewTrustageWorkflowClient(ctx, &cfg, cfg.TrustageURL); cliErr != nil {
 			log.WithError(cliErr).Error("source-schedules: trustage client init failed; per-source schedules disabled")
 		} else {
@@ -405,7 +432,7 @@ func main() {
 	// status. Only wired when scheduling is on (scheduleClient != nil).
 	if scheduleClient != nil {
 		handlers = append(handlers,
-			service.NewSourceSchedulingHandler(scheduleClient, sourceRepo, cfg.CrawlBaseURL))
+			service.NewSourceSchedulingHandler(scheduleClient, sourceRepo, scheduleTarget))
 		log.WithField("topic", eventsv1.TopicSourceSchedulingChanged).
 			Info("source-schedules: scheduling-changed handler wired")
 	}
@@ -431,8 +458,10 @@ func main() {
 	// RequireAdmin rejects every request (fail closed) instead of serving
 	// stop/pause/backfill to anyone.
 	adminHandler := httpmw.RequireAdmin(httpmw.AdminAuthConfig{
-		Authenticator: authenticator,
-		SharedSecret:  cfg.AdminToken,
+		Authenticator:   authenticator,
+		SharedSecret:    cfg.AdminToken,
+		ServiceCallers:  httpmw.ParseServiceCallers(cfg.AdminServiceCallers),
+		ServiceAudience: cfg.GetResourceAudience(),
 	}, adminMux)
 	switch {
 	case authenticator == nil && cfg.AdminToken == "":
@@ -477,7 +506,7 @@ func main() {
 				log.WithError(err).Warn("source-schedules: boot reconcile ListAll failed")
 				return
 			}
-			service.ReconcileSourceSchedules(rctx, scheduleClient, all, cfg.CrawlBaseURL)
+			service.ReconcileSourceSchedules(rctx, scheduleClient, all, scheduleTarget)
 		}()
 	}
 
@@ -641,7 +670,7 @@ func main() {
 	// Schedule reconcile backstop: Trustage fires this periodically to heal
 	// drift between sources.status and the per-source Trustage schedules.
 	adminMux.HandleFunc("POST /admin/sources/schedules/reconcile",
-		service.ScheduleReconcileHandler(sourceRepo, scheduleClient, cfg.CrawlBaseURL))
+		service.ScheduleReconcileHandler(sourceRepo, scheduleClient, scheduleTarget))
 
 	// Overdue catch-up sweep: dispatches sources at least an hour past due —
 	// the ticks the per-source schedules lost to a closed backpressure gate,
@@ -697,17 +726,22 @@ func main() {
 
 	// Admin: peel how_to_apply via NVIDIA Build (same INFERENCE_* as recipes).
 	// Trustage: definitions/trustage/how-to-apply-backfill.json every 15m.
-	var howToApplySQL *sql.DB
-	if gdb := dbFn(ctx, false); gdb != nil {
-		if sdb, err := gdb.DB(); err == nil {
-			howToApplySQL = sdb
-		}
+	// The opportunities table lives in the product database, not the crawl
+	// database, in the split deployment (PRODUCT_DATABASE_URL).
+	howToApplySQL, howToApplyErr := howtoapply.ResolveTargetDB(ctx,
+		sqlDBFromPool(ctx, svc.DatastoreManager().GetPool(ctx, productPoolName)),
+		sqlDBFromPool(ctx, pool))
+	howToApplyUnavailable := ""
+	if howToApplyErr != nil {
+		howToApplyUnavailable = howToApplyErr.Error()
+		log.WithError(howToApplyErr).Warn("how-to-apply backfill disabled")
 	}
 	adminMux.HandleFunc("POST /admin/how-to-apply/backfill",
 		service.HowToApplyBackfillHandler(service.HowToApplyBackfillDeps{
-			DB:     howToApplySQL,
-			Peeler: extractor,
-			Limit:  cfg.HowToApplyBackfillLimit,
+			DB:          howToApplySQL,
+			Unavailable: howToApplyUnavailable,
+			Peeler:      extractor,
+			Limit:       cfg.HowToApplyBackfillLimit,
 		}))
 
 	// Admin: authoritative PostgreSQL ingestion pressure.
@@ -787,4 +821,66 @@ func (c *sourceStateChecker) CheckHealth() error {
 	}
 	_ = fmt.Sprintf("active=%d degraded=%d paused=%d", active, degraded, paused)
 	return nil
+}
+
+// resolveScheduleTarget builds where per-source crawl workflows call back and
+// how their step authenticates (CRAWL_BASE_URL, TRUSTAGE_WORKFLOW_AUTH).
+func resolveScheduleTarget(cfg *crawlerconfig.CrawlerConfig) (service.ScheduleTarget, error) {
+	auth, err := trustagedefs.NewStepAuth(cfg.TrustageWorkflowAuth, cfg.AdminToken)
+	if err != nil {
+		return service.ScheduleTarget{}, err
+	}
+	base := strings.TrimRight(strings.TrimSpace(cfg.CrawlBaseURL), "/")
+	if base == "" {
+		ns, nsErr := trustagedefs.ResolveNamespace(cfg.WorkflowNamespace, trustagedefs.DefaultServiceAccountNamespaceFile)
+		if nsErr != nil {
+			return service.ScheduleTarget{}, fmt.Errorf("CRAWL_BASE_URL is unset and %w", nsErr)
+		}
+		base = "http://opportunities-crawler." + ns + ".svc"
+	}
+	return service.ScheduleTarget{BaseURL: base, Auth: auth}, nil
+}
+
+// renderTrustageWorkflows renders TRUSTAGE_WORKFLOWS_DIR for this namespace
+// and auth mode into a temporary directory and returns it.
+func renderTrustageWorkflows(ctx context.Context, cfg *crawlerconfig.CrawlerConfig) (string, error) {
+	auth, err := trustagedefs.NewStepAuth(cfg.TrustageWorkflowAuth, cfg.AdminToken)
+	if err != nil {
+		return "", err
+	}
+	ns, err := trustagedefs.ResolveNamespace(cfg.WorkflowNamespace, trustagedefs.DefaultServiceAccountNamespaceFile)
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp("", "trustage-workflows-")
+	if err != nil {
+		return "", fmt.Errorf("create render dir: %w", err)
+	}
+	n, err := trustagedefs.RenderDir(cfg.TrustageWorkflowsDir, dir, trustagedefs.Vars{Namespace: ns}, auth)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	util.Log(ctx).WithField("definitions", n).WithField("namespace", ns).
+		WithField("auth", auth.Mode()).Info("trustage workflow definitions rendered")
+	return dir, nil
+}
+
+// productPoolName is the Frame datastore pool for PRODUCT_DATABASE_URL.
+const productPoolName = "product"
+
+// sqlDBFromPool unwraps a Frame pool to *sql.DB, or nil.
+func sqlDBFromPool(ctx context.Context, p pool.Pool) *sql.DB {
+	if p == nil {
+		return nil
+	}
+	gdb := p.DB(ctx, false)
+	if gdb == nil {
+		return nil
+	}
+	sdb, err := gdb.DB()
+	if err != nil {
+		return nil
+	}
+	return sdb
 }

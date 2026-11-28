@@ -23,15 +23,18 @@ type Config struct {
 	// MessageTemplateInterviewScheduled is the notification template name.
 	MessageTemplateInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
 
+	// CORSAllowedOrigins is the comma-separated list of browser origins
+	// allowed to call this API with credentials: exact origins
+	// ("https://opportunities.stawi.org") or wildcard subdomains
+	// ("https://*.stawi.org"). Empty sets no CORS headers (the edge owns CORS).
+	CORSAllowedOrigins string `env:"CORS_ALLOWED_ORIGINS" envDefault:""`
+
 	// PublicSiteURL is used for deep links in interview emails.
 	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://opportunities.stawi.org"`
 
 	// MatchingDatabaseURL optional separate read DB for candidate_profiles shortlist.
 	// When empty, matching uses the primary ATS datastore (no-op if tables absent).
 	MatchingDatabaseURL string `env:"ATS_MATCHING_DATABASE_URL" envDefault:""`
-
-	// ProductDatabaseURL optional dual-write target for public opportunities board.
-	ProductDatabaseURL string `env:"ATS_PRODUCT_DATABASE_URL" envDefault:""`
 
 	// OutboxPollIntervalSeconds between outbox drain cycles (default 15).
 	OutboxPollIntervalSeconds int `env:"ATS_OUTBOX_POLL_SECONDS" envDefault:"15"`
@@ -41,6 +44,9 @@ type Config struct {
 	CalendarServiceURI string `env:"CALENDAR_SERVICE_URI" envDefault:""`
 	// CalendarServiceWorkloadAPITargetPath optional SPIFFE path for mesh.
 	CalendarServiceWorkloadAPITargetPath string `env:"CALENDAR_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:""`
-	// CalendarDirect when true uses plain HTTP (local/dev) without OAuth mesh.
+	// CalendarDirect when true dials calendar over Frame's HTTP client, which
+	// attaches this app's OAuth2 token (requested audiences must include
+	// /calendar). The mesh path does the same automatically while the
+	// platform service catalog has no calendar entry.
 	CalendarDirect bool `env:"CALENDAR_SERVICE_DIRECT" envDefault:"false"`
 }

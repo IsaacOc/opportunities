@@ -102,6 +102,12 @@ type CrawlerConfig struct {
 	InferenceBaseURL  string `env:"INFERENCE_BASE_URL" envDefault:""`
 	InferenceAPIKey   string `env:"INFERENCE_API_KEY" envDefault:""`
 	InferenceModel    string `env:"INFERENCE_MODEL" envDefault:""`
+	// InferenceMaxOutputTokens caps max_tokens on chat requests.
+	InferenceMaxOutputTokens int `env:"INFERENCE_MAX_OUTPUT_TOKENS" envDefault:"8192"`
+	// InferenceContextTokens is the chat model's context length. When set,
+	// max_tokens is lowered so prompt plus output fit, and prompts that
+	// cannot fit fail fast instead of the model answering 400. 0 disables.
+	InferenceContextTokens int `env:"INFERENCE_CONTEXT_TOKENS" envDefault:"0"`
 
 	// Embeddings. When EMBEDDING_BASE_URL is empty, Extract.Embed() returns
 	// an empty slice and the pipeline skips storing the vector — matching
@@ -137,13 +143,31 @@ type CrawlerConfig struct {
 
 	// Trustage workflow loader — syncs definitions baked into the image
 	// at /workflows into Trustage during the migration Job.
+	// ProductDatabaseURL is the product (matching) database that holds the
+	// opportunities table, used by POST /admin/how-to-apply/backfill. Use the
+	// direct (non-pooler) DSN. Empty uses DATABASE_URL only when it holds
+	// opportunities (single-database dev setups).
+	ProductDatabaseURL string `env:"PRODUCT_DATABASE_URL" envDefault:""`
+
 	TrustageURL          string `env:"TRUSTAGE_URL" envDefault:""`
 	TrustageWorkflowsDir string `env:"TRUSTAGE_WORKFLOWS_DIR" envDefault:"/workflows"`
+	// WorkflowNamespace replaces ${NAMESPACE} in the workflow definitions
+	// (the namespace the opportunities apps run in). Empty falls back to
+	// POD_NAMESPACE, then the pod's service-account namespace file.
+	WorkflowNamespace string `env:"WORKFLOW_NAMESPACE" envDefault:""`
+	// TrustageWorkflowAuth selects how workflow steps authenticate to the
+	// opportunities admin endpoints: "service" (default; Trustage attaches
+	// its own OAuth2 service token, nothing secret is stored in Trustage) or
+	// "admin_token" (steps send X-Admin-Token with ADMIN_TOKEN, which
+	// Trustage then stores in plain text). See pkg/trustagedefs.
+	TrustageWorkflowAuth string `env:"TRUSTAGE_WORKFLOW_AUTH" envDefault:"service"`
 
 	// CrawlBaseURL is the in-cluster URL Trustage uses to reach THIS crawler's
 	// admin API for per-source crawl schedules (POST {base}/admin/sources/{id}/crawl).
 	// Must be resolvable from the operations namespace where Trustage runs.
-	CrawlBaseURL string `env:"CRAWL_BASE_URL" envDefault:"http://opportunities-crawler.product-opportunities.svc"`
+	// Empty derives http://opportunities-crawler.<namespace>.svc from the
+	// workflow namespace.
+	CrawlBaseURL string `env:"CRAWL_BASE_URL" envDefault:""`
 
 	// PostgreSQL queue limits bound crawl production by actual processing
 	// backlog. A slice finishes its current page, checkpoints it, then yields.
@@ -174,6 +198,13 @@ type CrawlerConfig struct {
 	// AdminToken is a shared secret accepted via X-Admin-Token (or Bearer)
 	// for machine callers such as Trustage crons. Empty = JWT-only.
 	AdminToken string `env:"ADMIN_TOKEN" envDefault:""`
+	// AdminServiceCallers lists the service_name claims of internal platform
+	// services allowed to call the admin routes with their own service token
+	// (Trustage steps with auth mode "service"). The token must also carry
+	// this app's OAUTH2_RESOURCE_AUDIENCE. Trustage's service account is
+	// named "trustage" in tenancy, which the token hook emits as
+	// service_name. Empty allows no service callers.
+	AdminServiceCallers string `env:"ADMIN_SERVICE_CALLERS" envDefault:"trustage"`
 
 	// Recipe generation knobs. RECIPE_ENABLED defaults on so active
 	// extraction recipes (structured, deterministic) are preferred over

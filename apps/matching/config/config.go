@@ -24,6 +24,12 @@ type CandidatesConfig struct {
 	InferenceBaseURL  string `env:"INFERENCE_BASE_URL" envDefault:""`
 	InferenceAPIKey   string `env:"INFERENCE_API_KEY"  envDefault:""`
 	InferenceModel    string `env:"INFERENCE_MODEL"    envDefault:""`
+	// InferenceMaxOutputTokens caps max_tokens on chat requests.
+	InferenceMaxOutputTokens int `env:"INFERENCE_MAX_OUTPUT_TOKENS" envDefault:"8192"`
+	// InferenceContextTokens is the chat model's context length. When set,
+	// max_tokens is lowered so prompt plus output fit, and prompts that
+	// cannot fit fail fast instead of the model answering 400. 0 disables.
+	InferenceContextTokens int `env:"INFERENCE_CONTEXT_TOKENS" envDefault:"0"`
 
 	// Embeddings — optional, graceful no-op when empty.
 	// EmbeddingProvider: nvidia | google | custom.
@@ -96,8 +102,8 @@ type CandidatesConfig struct {
 
 	// PlansURL is embedded into the weekly-jobs-digest event so the
 	// notification service's email template doesn't have to assume the
-	// host. Defaults to production; preview deploys override via env.
-	PlansURL string `env:"PLANS_URL" envDefault:"https://jobs.stawi.org/pricing/"`
+	// host. Empty derives <PUBLIC_SITE_URL>/pricing/.
+	PlansURL string `env:"PLANS_URL" envDefault:""`
 
 	// Digest schedule (who receives summaries on each Trustage fire).
 	// Trustage cron_expr in definitions/trustage/*-digest.json is the
@@ -147,7 +153,11 @@ type CandidatesConfig struct {
 	MatchingInvokeLimitManaged int  `env:"MATCHING_INVOKE_LIMIT_MANAGED" envDefault:"100"`
 	MatchingRerankerEnabled    bool `env:"MATCHING_RERANKER_ENABLED"         envDefault:"false"`
 	MatchingDLQThreshold       int  `env:"MATCHING_DLQ_THRESHOLD"            envDefault:"5"`
-	MatchingDebounceTTLSeconds int  `env:"MATCHING_DEBOUNCE_TTL_SECONDS"     envDefault:"60"`
+	// MatchingDeadletterQueueURL is the publisher for messages the DLQ guard
+	// drops after MATCHING_DLQ_THRESHOLD attempts. With NATS, include the
+	// stream_* parameters so the stream is created at startup.
+	MatchingDeadletterQueueURL string `env:"MATCHING_DEADLETTER_QUEUE_URL" envDefault:"mem://svc.opportunities.matching.deadletter"`
+	MatchingDebounceTTLSeconds int    `env:"MATCHING_DEBOUNCE_TTL_SECONDS"     envDefault:"60"`
 	// PooledReranker bounds: a cloud cross-encoder over RERANK_TOP_K docs
 	// takes seconds, so the per-call timeout must be generous (the old
 	// hardcoded 1s timed out → reranker silently fell back to bi-encoder).
@@ -168,6 +178,13 @@ type CandidatesConfig struct {
 	// /_admin/* via X-Admin-Token (or Authorization: Bearer). Required
 	// in production alongside or instead of admin-role JWTs.
 	AdminSharedSecret string `env:"ADMIN_SHARED_SECRET" envDefault:""`
+	// AdminServiceCallers lists the service_name claims of internal platform
+	// services allowed to call the admin routes with their own service token
+	// (Trustage steps with auth mode "service"). The token must also carry
+	// this app's OAUTH2_RESOURCE_AUDIENCE. Trustage's service account is
+	// named "trustage" in tenancy, which the token hook emits as
+	// service_name. Empty allows no service callers.
+	AdminServiceCallers string `env:"ADMIN_SERVICE_CALLERS" envDefault:"trustage"`
 
 	// Billing / payments. BillingServiceURI points at the co-deployed
 	// service-payment + service-billing pod (set live to
@@ -197,6 +214,9 @@ type CandidatesConfig struct {
 	MessageTemplateCVStaleNudge     string `env:"MESSAGE_TEMPLATE_CV_STALE_NUDGE" envDefault:"template.opportunities.cv.stale_nudge"`
 	// MessageTemplateATSReport is the paid $2 CV ATS report email (HTML attachment).
 	MessageTemplateATSReport string `env:"MESSAGE_TEMPLATE_ATS_REPORT" envDefault:"template.opportunities.cv.ats_report"`
+	// MessageTemplateATSInterviewScheduled is created by this setup Job for
+	// the ATS app, which sends it; keep it equal to the ATS app's value.
+	MessageTemplateATSInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
 	// BillingWebhookSecret enables HMAC-SHA256 verification of the
 	// service-payment completion webhook (X-Payment-Signature header over
 	// the raw body). Empty disables verification (dev/test only).
