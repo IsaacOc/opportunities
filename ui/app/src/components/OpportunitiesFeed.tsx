@@ -3,6 +3,7 @@ import {
   dismissMatch,
   fetchOpportunities,
   starOpportunity,
+  SavedJobsLimitError,
   unstarOpportunity,
   type FeedItem,
   type OpportunityFilter,
@@ -25,8 +26,9 @@ import { LockedMatches } from '@/components/dashboard/LockedMatches';
 import { SortPicker } from '@/components/ui/SortPicker';
 import type { SearchParams } from '@/types/search';
 import { openApplyAndTrack } from '@/utils/apply';
-import { canDirectApply, canSeeFitScore, splitShortlist, type TierAccess } from '@/utils/freeTier';
+import { canDirectApply, canSeeFitScore, type TierAccess } from '@/utils/freeTier';
 import { LockedMatches } from '@/components/dashboard/LockedMatches';
+import { SavedLimitNotice } from '@/components/dashboard/SavedLimitNotice';
 import { SkeletonRows } from '@/components/ui/States';
 import {
   compareScoreDesc,
@@ -141,8 +143,8 @@ export function OpportunitiesFeed({
 } = {}) {
   const { t } = useI18n();
   const { push: toast } = useToast();
-  const subscription = useSubscription();
-  const allowance = matchAllowance(subscription.data?.status);
+  const [lockedCount, setLockedCount] = useState(0);
+  const [savedCapHit, setSavedCapHit] = useState(false);
   const [filter, setFilter] = useState<OpportunityFilter>(
     () => initialFilter ?? readFilterFromURL()
   );
@@ -214,13 +216,11 @@ export function OpportunitiesFeed({
     minFitPercent,
   ]);
 
-  // Free users: the first N matches in full, then locked placeholders.
-  const limited = tier && !tier.paid ? tier : null;
-  const split = useMemo(
-    () => (limited ? splitShortlist(filteredItems, limited) : null),
-    [filteredItems, limited]
-  );
-  const shownItems = split ? split.visible : filteredItems;
+  // Free users: the server sends only their unlocked matches plus a count
+  // of locked ones; we draw that many placeholders and nothing else.
+  const limited = !!tier && !tier.paid;
+  const showLocked = limited && lockedCount > 0;
+  const shownItems = filteredItems;
   const allowApply = tier ? canDirectApply(tier) : true;
   const showScore = tier ? canSeeFitScore(tier) : true;
 
@@ -240,6 +240,7 @@ export function OpportunitiesFeed({
         });
         setItems((prev) => (cursor ? [...prev, ...page.items] : page.items));
         setNextCursor(page.next_cursor);
+        if (!cursor) setLockedCount(Math.max(0, page.locked_count ?? 0));
         // Seed cards from feed join immediately — no public API hop required.
         const map: Record<string, OpportunitySnapshot | null> = {};
         for (const it of page.items) {
@@ -300,9 +301,10 @@ export function OpportunitiesFeed({
       );
       try {
         await starOpportunity(id);
-      } catch {
+      } catch (err) {
         setItems(snapshot);
-        toast('Failed to save.', 'error');
+        if (err instanceof SavedJobsLimitError) setSavedCapHit(true);
+        else toast('Failed to save.', 'error');
       } finally {
         setPendingItems((prev) => {
           const next = new Set(prev);
@@ -474,20 +476,17 @@ export function OpportunitiesFeed({
                 />
               ))}
             </ul>
-            {split && (
-              <LockedMatches
-                count={split.lockedCount}
-                moreBeyond={split.hiddenCount}
-                onUpgrade={onUpgrade}
-              />
+            {savedCapHit && (
+              <SavedLimitNotice onUpgrade={onUpgrade} onDismiss={() => setSavedCapHit(false)} />
             )}
+            {showLocked && <LockedMatches count={lockedCount} onUpgrade={onUpgrade} />}
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-secondary">
               <span className="tabular-nums">
-                {split
+                {limited
                   ? `Your top ${shownItems.length} matches`
                   : `${shownItems.length} shown${preferScoreSort ? ` · ${minFitPercent}%+ fit · highest first` : ''}`}
               </span>
-              {nextCursor && !split && (
+              {nextCursor && !limited && (
                 <button
                   type="button"
                   onClick={() => void load(filter, nextCursor)}

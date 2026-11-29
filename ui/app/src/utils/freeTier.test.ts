@@ -4,7 +4,6 @@ import {
   canDirectApply,
   canSeeFitScore,
   savedJobsRemaining,
-  splitShortlist,
   tierAccess,
 } from './freeTier';
 import { FREE_TIER, type FreeTier } from '@design/brand';
@@ -19,7 +18,6 @@ const limits: FreeTier = {
 };
 const free = tierAccess('none', limits);
 const paid = tierAccess('active', limits);
-const items = Array.from({ length: 12 }, (_, i) => `m${i}`);
 
 describe('tierAccess', () => {
   it('treats active, past_due and trial as paid; everything else as free', () => {
@@ -30,59 +28,6 @@ describe('tierAccess', () => {
 
   it('defaults to the shipped config (ui/data/free_tier.json)', () => {
     expect(tierAccess('none').limits).toEqual(FREE_TIER);
-  });
-});
-
-describe('splitShortlist', () => {
-  it('free: first N in full, the next M locked, the rest not shown', () => {
-    const s = splitShortlist(items, free);
-    expect(s.visible).toEqual(['m0', 'm1', 'm2']);
-    expect(s.lockedCount).toBe(6);
-    expect(s.hiddenCount).toBe(3);
-  });
-
-  it('free with fewer matches than the visible limit: all shown, nothing locked', () => {
-    expect(splitShortlist(['a', 'b'], free)).toEqual({
-      visible: ['a', 'b'],
-      lockedCount: 0,
-      hiddenCount: 0,
-    });
-  });
-
-  it('free with a few extra matches: locks only what exists', () => {
-    expect(splitShortlist(['a', 'b', 'c', 'd'], free)).toEqual({
-      visible: ['a', 'b', 'c'],
-      lockedCount: 1,
-      hiddenCount: 0,
-    });
-  });
-
-  it('empty list stays empty', () => {
-    expect(splitShortlist([], free)).toEqual({ visible: [], lockedCount: 0, hiddenCount: 0 });
-  });
-
-  it('paid: everything visible, nothing locked', () => {
-    expect(splitShortlist(items, paid)).toEqual({ visible: items, lockedCount: 0, hiddenCount: 0 });
-  });
-
-  it('config changes flow through (limits are not hard-coded)', () => {
-    const s = splitShortlist(
-      items,
-      tierAccess('none', { ...limits, visibleMatches: 5, lockedPreview: 2 })
-    );
-    expect(s.visible).toHaveLength(5);
-    expect(s.lockedCount).toBe(2);
-    expect(s.hiddenCount).toBe(5);
-  });
-
-  it('a zero or negative limit never shows or locks a negative count', () => {
-    const s = splitShortlist(
-      items,
-      tierAccess('none', { ...limits, visibleMatches: -1, lockedPreview: 0 })
-    );
-    expect(s.visible).toEqual([]);
-    expect(s.lockedCount).toBe(0);
-    expect(s.hiddenCount).toBe(12);
   });
 });
 

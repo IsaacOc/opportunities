@@ -2,6 +2,7 @@ import type { Page, Route } from '@playwright/test';
 import { API, ISSUER, mockBackends } from './mock';
 // @ts-ignore -- plain ESM fixture module
 import { JOBS, NOW } from '../fixtures/data.mjs';
+import FREE from '../../data/free_tier.json' with { type: 'json' };
 
 /**
  * Hermetic signed-in candidate. Sign-in runs the app's real OIDC code + PKCE
@@ -136,6 +137,16 @@ async function candidateApi(route: Route, s: CandidateState) {
     const filter = url.searchParams.get('filter');
     const limit = Number(url.searchParams.get('limit') || 20);
     const rows = filter === 'starred' ? s.saved : filter === 'matches' ? s.matches : [...s.matches];
+    if (!paid(s)) {
+      // As the matching API does for unpaid candidates (#242): only the
+      // unlocked matches, no score or apply URL, and a capped locked_count.
+      const unlocked = new Set(s.matches.slice(0, FREE.visibleMatches).map((m) => (m as { opportunity_id: string }).opportunity_id));
+      const keep = rows
+        .filter((r) => filter === 'starred' || unlocked.has((r as { opportunity_id: string }).opportunity_id))
+        .map((r) => ({ ...(r as object), score: undefined, apply_url: undefined }));
+      const lockedCount = Math.min(Math.max(0, s.matches.length - FREE.visibleMatches), FREE.lockedPreview);
+      return json(200, { items: keep, locked_count: filter === 'starred' ? undefined : lockedCount });
+    }
     return json(200, { items: rows.slice(0, limit), next_cursor: rows.length > limit ? 'c2' : undefined });
   }
   if (path === '/me/cv' && method === 'GET') {
@@ -158,6 +169,19 @@ async function candidateApi(route: Route, s: CandidateState) {
       return json(s.checkout.status, { error: s.checkout.error ?? 'checkout unavailable' });
     }
     return json(200, { prompt_id: 'pr-1', status: 'pending', redirect_url: s.checkout.redirect_url });
+  }
+  if (path === '/me/saved-jobs' && method === 'POST') {
+    if (!paid(s) && s.saved.length >= FREE.savedJobsLimit) {
+      return json(402, {
+        type: 'saved_jobs_limit',
+        title: `the free plan saves up to ${FREE.savedJobsLimit} jobs; remove one or upgrade to save more`,
+        status: 402,
+      });
+    }
+    const id = ((s.posts[path]?.at(-1) ?? {}) as { opportunity_id?: string }).opportunity_id;
+    const m = s.matches.find((x) => (x as { opportunity_id: string }).opportunity_id === id);
+    if (m) s.saved.push({ ...(m as object), starred: true });
+    return json(200, { ok: true });
   }
   if (path.startsWith('/me/saved-jobs')) return json(200, { ok: true });
   if (path === '/me/profile-fields' || path === '/me/notifications') return json(200, {});
@@ -205,4 +229,8 @@ export async function routeSession(page: Page, state: CandidateState) {
       return route.fulfill({ status: 200, headers: cors(), json: {} });
     }
   );
+}
+
+function paid(s: CandidateState): boolean {
+  return s.subscription === 'active' || s.subscription === 'past_due';
 }

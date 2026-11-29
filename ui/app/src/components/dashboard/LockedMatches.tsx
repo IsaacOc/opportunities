@@ -7,17 +7,15 @@ import { Button } from '@/components/ui/Button';
  */
 export function LockedMatches({
   count,
-  moreBeyond = 0,
   onUpgrade,
 }: {
+  /** locked_count from the matching API (already capped by the server). */
   count: number;
-  /** Matches past the locked preview (shown as "N+", never drawn). */
-  moreBeyond?: number;
   onUpgrade?: () => void;
 }) {
   if (count <= 0) return null;
-  const label = `${count}${moreBeyond > 0 ? '+' : ''}`;
-  const one = count === 1 && moreBeyond === 0;
+  const label = String(count);
+  const one = count === 1;
   return (
     <section
       aria-labelledby="locked-matches-h"

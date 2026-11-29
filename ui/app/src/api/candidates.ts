@@ -444,6 +444,12 @@ export interface FeedItem {
 export interface FeedPage {
   items: FeedItem[];
   next_cursor?: string;
+  /**
+   * Unpaid candidates only: how many further matches exist (capped by the
+   * server at free_tier.json lockedPreview). Locked matches themselves are
+   * never sent, so the UI can only draw placeholders.
+   */
+  locked_count?: number;
 }
 
 export async function fetchOpportunities(
@@ -489,12 +495,30 @@ export async function fetchApplyDetails(idOrSlug: string): Promise<ApplyDetails>
   );
 }
 
+/** The free plan's saved-jobs cap was reached (HTTP 402 saved_jobs_limit). */
+export class SavedJobsLimitError extends Error {
+  constructor() {
+    super('saved_jobs_limit');
+    this.name = 'SavedJobsLimitError';
+  }
+}
+
+/** True for the matching API's 402 answer (auth-runtime puts the status in the message). */
+export function isPaymentRequired(err: unknown): boolean {
+  return err instanceof Error && /^API 402\b/.test(err.message);
+}
+
 export async function starOpportunity(opportunityId: string): Promise<void> {
-  await authRuntime().fetch('/matching/me/saved-jobs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ opportunity_id: opportunityId }),
-  });
+  try {
+    await authRuntime().fetch('/matching/me/saved-jobs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ opportunity_id: opportunityId }),
+    });
+  } catch (err) {
+    if (isPaymentRequired(err)) throw new SavedJobsLimitError();
+    throw err;
+  }
 }
 
 export async function unstarOpportunity(opportunityId: string): Promise<void> {

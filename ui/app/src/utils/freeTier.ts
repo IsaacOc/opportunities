@@ -1,7 +1,8 @@
 // Free-tier presentation rules for the signed-in, unpaid candidate. The
-// limits come from ui/data/free_tier.json (FREE_TIER), so changing what
-// free users get is a config edit. These rules only shape the UI; the
-// matching API must enforce the same limits server-side.
+// limits come from ui/data/free_tier.json (FREE_TIER), which the matching
+// API reads too: the server enforces them (it sends only the unlocked
+// matches plus locked_count, no fit score or apply URL, and answers 402
+// past the saved-jobs cap). These helpers only decide what to draw.
 import { FREE_TIER, type FreeTier } from '@design/brand';
 
 export interface TierAccess {
@@ -15,29 +16,6 @@ export function tierAccess(
   limits: FreeTier = FREE_TIER
 ): TierAccess {
   return { paid: status === 'active' || status === 'past_due' || status === 'trial', limits };
-}
-
-export interface ShortlistSplit<T> {
-  /** Shown in full. */
-  visible: T[];
-  /** Count of matches shown only as locked placeholders (never their content). */
-  lockedCount: number;
-  /** Matches beyond the locked preview that are not shown at all. */
-  hiddenCount: number;
-}
-
-/**
- * Splits a ranked shortlist for display. Paid users see everything; free
- * users see the first `visibleMatches`, then `lockedPreview` placeholders.
- */
-export function splitShortlist<T>(items: readonly T[], access: TierAccess): ShortlistSplit<T> {
-  if (access.paid) return { visible: [...items], lockedCount: 0, hiddenCount: 0 };
-  const visibleN = Math.max(0, Math.floor(access.limits.visibleMatches));
-  const lockedN = Math.max(0, Math.floor(access.limits.lockedPreview));
-  const visible = items.slice(0, visibleN);
-  const rest = Math.max(0, items.length - visible.length);
-  const lockedCount = Math.min(rest, lockedN);
-  return { visible, lockedCount, hiddenCount: rest - lockedCount };
 }
 
 /** May this user use the one-tap apply shortcut on a match? */

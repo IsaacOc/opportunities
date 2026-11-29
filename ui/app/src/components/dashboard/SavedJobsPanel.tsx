@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchOpportunities,
   starOpportunity,
+  SavedJobsLimitError,
   unstarOpportunity,
   type FeedItem,
 } from '@/api/candidates';
@@ -50,7 +51,8 @@ export function SavedJobsPanel({
   const [hasError, setHasError] = useState(false);
   const [snapshots, setSnapshots] = useState<Record<string, OpportunitySnapshot | null>>({});
   const [pendingItems, setPendingItems] = useState<Set<string>>(new Set());
-  const snapshotTried = useRef<Set<string>>(new Set());
+  // The server refused a save past the free cap (402 saved_jobs_limit).
+  const [capHit, setCapHit] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -142,9 +144,10 @@ export function SavedJobsPanel({
       try {
         await starOpportunity(id);
         toast('Saved.', 'success');
-      } catch {
+      } catch (err) {
         setItems(before);
-        toast('Failed to save.', 'error');
+        if (err instanceof SavedJobsLimitError) setCapHit(true);
+        else toast('Failed to save.', 'error');
       } finally {
         setPendingItems((prev) => {
           const next = new Set(prev);
@@ -261,7 +264,7 @@ export function SavedJobsPanel({
       <p className="meta mb-3" data-testid="saved-count">
         {limit != null ? `${items.length} of ${limit} saved` : `${items.length} saved`}
       </p>
-      {remaining === 0 && limit != null && (
+      {(capHit || remaining === 0) && limit != null && (
         <div
           className="callout mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
           role="status"

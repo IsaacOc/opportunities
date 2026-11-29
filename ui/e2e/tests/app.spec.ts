@@ -1,5 +1,5 @@
 import { expect as baseExpect, test, type Page } from '@playwright/test';
-import { candidateState, signIn } from '../support/session';
+import { makeMatches, candidateState, signIn } from '../support/session';
 // @ts-ignore -- plain ESM fixture module
 import { NOW } from '../fixtures/data.mjs';
 import freeTier from '../../data/free_tier.json' with { type: 'json' };
@@ -128,6 +128,39 @@ test.describe('shortlist by plan', () => {
   });
 });
 
+test.describe('server-enforced free limits (#242)', () => {
+  test('saving past the cap: the 402 becomes a calm upgrade prompt, the job stays unsaved', async ({ page }) => {
+    const state = candidateState();
+    // Ten saved jobs that are not in the shortlist.
+    state.saved = makeMatches(freeTier.savedJobsLimit).map((m, i) => ({
+      ...(m as object),
+      opportunity_id: `saved-${i}`,
+      match_id: `saved-m-${i}`,
+      starred: true,
+    }));
+    await signIn(page, state, '/dashboard/');
+    const list = page.getByRole('tabpanel');
+    await list.getByRole('button', { name: 'Save opportunity' }).first().click();
+    const notice = page.getByTestId('saved-limit');
+    await expect(notice).toContainText(`You've saved ${freeTier.savedJobsLimit} jobs`);
+    await expect(notice.getByRole('button', { name: 'See plans' })).toBeVisible();
+    // No error toast, and the save was rolled back.
+    await expect(page.getByText('Failed to save.')).toHaveCount(0);
+    await expect(list.getByRole('button', { name: 'Remove from saved' })).toHaveCount(0);
+    expect(state.saved).toHaveLength(freeTier.savedJobsLimit);
+    await notice.getByRole('button', { name: 'Not now' }).click();
+    await expect(notice).toHaveCount(0);
+  });
+
+  test('locked placeholders come from locked_count; no locked match is ever fetched', async ({ page }) => {
+    const state = candidateState({ matches: makeMatches(5) });
+    await signIn(page, state, '/dashboard/');
+    // 5 matches: 3 unlocked, so the server reports 2 locked.
+    await expect(page.getByTestId('locked-match')).toHaveCount(2);
+    await expect(page.getByRole('heading', { name: '2 more matches fit your profile' })).toBeVisible();
+  });
+});
+
 test.describe('paywall', () => {
   test('tapping plans only selects; Continue starts checkout for the selected plan', async ({ page }) => {
     const state = candidateState({ checkout: { redirect_url: `${PAY_HOST}/checkout/abc` } });
@@ -163,4 +196,10 @@ test.describe('paywall', () => {
     await page.getByTestId('confirm-payment').click();
     await page.waitForURL(`${PAY_HOST}/checkout/retry`);
   });
+});
+
+test('/login/?next=/dashboard/#saved lands on Saved after sign-in', async ({ page }) => {
+  await signIn(page, candidateState(), '/dashboard/#saved');
+  await baseExpect(page).toHaveURL(/\/dashboard\/#saved$/);
+  await baseExpect(page.getByRole('tab', { name: 'Saved' })).toHaveAttribute('aria-selected', 'true');
 });
