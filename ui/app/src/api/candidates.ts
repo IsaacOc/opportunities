@@ -133,7 +133,7 @@ export async function pollCheckoutStatus(promptId: string): Promise<CheckoutStat
 
 // ΓöÇΓöÇ /me/subscription ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
-/** Fields older backends sent before one-month passes (#259); read as fallbacks during rollout. */
+/** Fields older backends sent before one-month passes (PR 259); read as fallbacks during rollout. */
 export interface LegacySubscriptionFields {
   renews_at?: string;
   next_billing?: string;

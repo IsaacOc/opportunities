@@ -42,7 +42,7 @@ export function CVDetailsTab() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadPhase, setUploadPhase] = useState<'idle' | 'uploading' | 'reading' | 'done'>('idle');
-  /** Background sectioning (#260): calm status while it runs, then the outcome. */
+  /** Background sectioning (PR 260): calm status while it runs, then the outcome. */
   const [reading, setReading] = useState<'idle' | 'processing' | 'failed' | 'slow'>('idle');
   const pollRef = useRef<{
     timer?: ReturnType<typeof setTimeout>;
@@ -160,7 +160,7 @@ export function CVDetailsTab() {
       setUploadPhase('reading');
       const res = await uploadCV(file);
       if (structureOutcome(res) === 'processing') {
-        // #260: the file is stored; sectioning continues in the background.
+        // PR 260: the file is stored; sectioning continues in the background.
         setUploadPhase('idle');
         setCvMeta((m) => ({
           ...(m ?? { ok: true }),

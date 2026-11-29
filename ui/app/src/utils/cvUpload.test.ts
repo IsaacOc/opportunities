@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cvUploadErrorText, pollDelay, structureOutcome } from './cvUpload';
 
-describe('CV sectioning outcome (#260, and older sync backends)', () => {
+describe('CV sectioning outcome (PR 260, and older sync backends)', () => {
   it.each([
     [{ structure_status: 'processing', fully_processed: false }, 'processing'],
     [{ structure_status: 'done', fully_processed: true }, 'done'],

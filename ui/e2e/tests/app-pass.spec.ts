@@ -3,7 +3,7 @@ import { candidateState, signIn } from '../support/session';
 // @ts-ignore -- plain ESM fixture module
 import { NOW } from '../fixtures/data.mjs';
 
-// One-month passes (#259): no auto-renewal, "Access until", the next month
+// One-month passes (PR 259): no auto-renewal, "Access until", the next month
 // can be bought in the last 7 days, renew links from the reminder emails, and
 // "cancel" only stops reminders. Works with the old (renews_at) shape too.
 const expect = baseExpect.configure({ timeout: 20_000 });

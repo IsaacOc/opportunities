@@ -26,12 +26,12 @@ export interface CandidateState {
   checkout: { redirect_url?: string; status?: number; error?: string };
   /** Days left on the current one-month pass (paid users). */
   passDaysLeft?: number;
-  /** Serve the pre-#259 shape (renews_at) instead of access_until. */
+  /** Serve the pre-PR 259 shape (renews_at) instead of access_until. */
   legacyPassShape?: boolean;
   /** The holder turned the renewal reminders off. */
   remindersOff?: boolean;
   /**
-   * #260 async sectioning: PUT /me/cv answers "processing" and GET /me/cv
+   * PR 260 async sectioning: PUT /me/cv answers "processing" and GET /me/cv
    * stays processing for `polls` reads, then reports `outcome`.
    */
   cvAsync?: { polls: number; outcome: 'done' | 'failed' };
@@ -152,7 +152,7 @@ async function candidateApi(route: Route, s: CandidateState) {
     const limit = Number(url.searchParams.get('limit') || 20);
     const rows = filter === 'starred' ? s.saved : filter === 'matches' ? s.matches : [...s.matches];
     if (!paid(s)) {
-      // As the matching API does for unpaid candidates (#242): only the
+      // As the matching API does for unpaid candidates (PR 242): only the
       // unlocked matches, no score or apply URL, and a capped locked_count.
       const unlocked = new Set(s.matches.slice(0, FREE.visibleMatches).map((m) => (m as { opportunity_id: string }).opportunity_id));
       const keep = rows
@@ -206,7 +206,7 @@ async function candidateApi(route: Route, s: CandidateState) {
     return json(200, s.legacyPassShape ? { success: true, effective_date: until } : { success: true, effective_date: until, access_until: until });
   }
   if (path === '/billing/checkout' && method === 'POST') {
-    // #259: a pass holder can only buy the next month in its last 7 days.
+    // PR 259: a pass holder can only buy the next month in its last 7 days.
     if (paid(s) && (s.passDaysLeft ?? 30) > 7) {
       return json(409, { code: 'already_subscribed', detail: 'your pass is active; buy the next month in the last week of this one' });
     }

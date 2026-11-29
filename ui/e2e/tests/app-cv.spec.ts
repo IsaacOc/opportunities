@@ -1,7 +1,7 @@
 import { expect as baseExpect, test } from '@playwright/test';
 import { candidateState, signIn } from '../support/session';
 
-// Async CV sectioning (#260): the upload answers "processing", the CV tab
+// Async CV sectioning (PR 260): the upload answers "processing", the CV tab
 // polls GET /me/cv with a calm status and no error toast, then shows what
 // was filled. Upload errors (413 too large, 429 rate limited) read plainly.
 const expect = baseExpect.configure({ timeout: 20_000 });

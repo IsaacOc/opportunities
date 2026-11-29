@@ -1,4 +1,4 @@
-// CV upload outcomes (#260): sectioning runs in the background after
+// CV upload outcomes (PR 260): sectioning runs in the background after
 // PUT /me/cv, so the upload answers "processing" and GET /me/cv reports
 // processing | done | failed. Older backends section synchronously and answer
 // fully_processed directly; both are handled.

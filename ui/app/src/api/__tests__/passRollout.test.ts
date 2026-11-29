@@ -1,4 +1,4 @@
-// During the #259 rollout the backend may send either shape: access_until
+// During the PR 259 rollout the backend may send either shape: access_until
 // (one-month passes) or the old renews_at / next_billing / effective_date.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

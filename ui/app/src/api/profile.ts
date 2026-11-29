@@ -96,7 +96,7 @@ export interface UploadCVResult {
   cv_contact_ids?: string[];
   /** True once sectioning is merged into the profile (sync on older backends). */
   fully_processed?: boolean;
-  /** #260: sectioning runs in the background; "processing" right after upload. */
+  /** PR 260: sectioning runs in the background; "processing" right after upload. */
   structure_status?: 'processing' | 'done' | 'failed';
   /** Platform profile id used as files accessor_id. */
   profile_id?: string;
@@ -118,7 +118,7 @@ export interface MeCVDocument {
   extracted_text?: string;
   /** Placement summary is complete enough for matching. */
   placement_ready?: boolean;
-  /** #260 background sectioning of the latest upload (absent before any async upload). */
+  /** PR 260 background sectioning of the latest upload (absent before any async upload). */
   structure_status?: 'processing' | 'done' | 'failed';
   structure_error?: string;
   /** Profile fields the latest upload filled. */
