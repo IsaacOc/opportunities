@@ -19,6 +19,7 @@ import {
   writeState,
   type FilterKey,
   type ListingState,
+  categorySlugFromPath,
 } from './listingState';
 
 // Matches the request list pages preload in <head> (content front matter
@@ -622,10 +623,24 @@ export function listingConfig(env: IslandEnv): {
   if (d.category) fixed.category = d.category;
   // /categories/<slug>/ shell: the category comes from the path.
   if (d.categoryFromPath) {
-    const m = env.pathname.match(/^\/categories\/([^/]+)\/?$/);
-    if (m) fixed.category = decodeURIComponent(m[1]!);
+    const slug = categorySlugFromPath(env.pathname);
+    if (slug) fixed.category = slug;
   }
   return { kind, fixed, search: env.search, titled: !!d.categoryFromPath || !!queryKind };
+}
+
+/**
+ * Heading for a list page named after its category and type ("Education
+ * scholarships"), or null when the static heading stands. The server writes
+ * it into the HTML; the island applies the same on pages it did not render.
+ */
+export function listingHeading(env: IslandEnv): { title: string; crumb: string } | null {
+  const { kind, fixed, titled } = listingConfig(env);
+  if (!titled) return null;
+  const meta = kindMeta(kind);
+  const label = fixed.category ? categoryLabel(fixed.category) : '';
+  const title = label ? `${label} ${meta.kind === 'job' ? 'jobs' : meta.label}` : meta.label;
+  return { title, crumb: label };
 }
 
 /** The first-page request the island makes, for the server renderer (ssr/render.tsx). */
@@ -637,18 +652,15 @@ export function listingFirstRequest(env: IslandEnv): SearchParams {
 /** Island entry: settings come from the island environment (mount data-* and URL). */
 export default function ListingIsland() {
   const env = useIsland();
-  const { kind, fixed, search, titled } = listingConfig(env);
+  const { kind, fixed, search } = listingConfig(env);
   useEffect(() => {
-    // Name the page after its category and type ("Education scholarships").
-    if (!titled) return;
-    const meta = kindMeta(kind);
-    const label = fixed.category ? categoryLabel(fixed.category) : '';
-    const title = label ? `${label} ${meta.kind === 'job' ? 'jobs' : meta.label}` : meta.label;
+    const heading = listingHeading(env);
+    if (!heading) return;
     const h1 = document.querySelector('[data-listing-title]');
-    if (h1) h1.textContent = title;
+    if (h1) h1.textContent = heading.title;
     const crumb = document.querySelector('nav[aria-label="Breadcrumb"] [aria-current="page"]');
-    if (crumb && label) crumb.textContent = label;
-    document.title = document.title.replace(/^[^·]+/, `${title} `);
+    if (crumb && heading.crumb) crumb.textContent = heading.crumb;
+    document.title = document.title.replace(/^[^·]+/, `${heading.title} `);
   }, []);
   // Keep anything typed into the static form while the script was loading.
   const el = typeof document !== 'undefined' ? document.getElementById('mount-listing') : null;

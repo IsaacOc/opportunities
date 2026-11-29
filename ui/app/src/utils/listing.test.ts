@@ -6,6 +6,7 @@ import {
   monogram,
   placeLabel,
   rowDate,
+  safeExternalUrl,
   shortDate,
 } from './listing';
 
@@ -54,6 +55,27 @@ describe('small helpers', () => {
     expect(applyHost('https://www.brightermonday.co.ke/listings/x')).toBe('brightermonday.co.ke');
     expect(applyHost('nope')).toBe('');
     expect(applyHost(undefined)).toBe('');
+    expect(applyHost('javascript://evil.com/%0aalert(1)')).toBe('');
+  });
+
+  it.each([
+    'javascript:alert(1)',
+    ' JavaScript:alert(1)',
+    'javascript://evil.com/%0aalert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+    '/relative/apply',
+    '//evil.com/apply',
+    'mailto:jobs@example.com',
+    '',
+    undefined,
+  ])('safeExternalUrl refuses %s', (u) => expect(safeExternalUrl(u)).toBe(''));
+
+  it('safeExternalUrl keeps http(s) links', () => {
+    expect(safeExternalUrl(' https://jobs.example.com/a?b=1 ')).toBe(
+      'https://jobs.example.com/a?b=1'
+    );
+    expect(safeExternalUrl('HTTP://example.com')).toBe('http://example.com/');
   });
 
   it('monogram', () => {

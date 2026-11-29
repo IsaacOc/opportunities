@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { ISSUER, mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
-import { EXPIRED_SLUG, JOBS, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs';
+import { EXPIRED_SLUG, JOBS, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
 
 const JOB = JOBS[0];
 
@@ -32,6 +32,20 @@ test.describe('search → job → apply', () => {
     // Signed out: applying goes through sign-in and remembers the intent.
     await apply.click();
     await page.waitForURL((u) => u.origin === ISSUER && u.pathname === '/oauth2/auth');
+  });
+
+  test('a javascript: apply link is never offered, before or after hydration', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('dialog', (d) => {
+      errors.push(d.message());
+      void d.dismiss();
+    });
+    await mockBackends(page);
+    await page.goto(`/jobs/${XSS_SLUG}/`);
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Evil');
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByTestId('apply-button')).toHaveCount(0);
+    expect(errors).toEqual([]);
   });
 
   test('similar jobs link to other listings, including other kinds', async ({ page }) => {

@@ -100,10 +100,26 @@ export function shortDate(iso: string, now = Date.now()): string {
 }
 
 /** Host of an apply URL without "www.", for "Apply on brightermonday.co.ke". */
-export function applyHost(url: string | null | undefined): string {
-  if (!url) return '';
+/**
+ * An employer link we may open: absolute http(s) only, so a listing can
+ * never hand the browser a javascript:, data: or relative URL. '' otherwise.
+ */
+export function safeExternalUrl(url: string | null | undefined): string {
+  const raw = url?.trim();
+  if (!raw) return '';
   try {
-    return new URL(url).hostname.replace(/^www\./, '');
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+
+export function applyHost(url: string | null | undefined): string {
+  const safe = safeExternalUrl(url);
+  if (!safe) return '';
+  try {
+    return new URL(safe).hostname.replace(/^www\./, '');
   } catch {
     return '';
   }

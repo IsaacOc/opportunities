@@ -134,7 +134,7 @@ export function opportunity(slug) {
     };
   }
   if (slug === XSS_SLUG) {
-    return { ...opportunity(JOBS[0].slug), slug, id: 'canon-xss', title: 'Evil </title><script>alert(6)</script> Role', description: XSS_DESCRIPTION };
+    return { ...opportunity(JOBS[0].slug), slug, id: 'canon-xss', title: 'Evil </title><script>alert(6)</script> Role', description: XSS_DESCRIPTION, apply_url: 'javascript:alert(7)' };
   }
   if (slug === EXPIRED_SLUG) {
     return {

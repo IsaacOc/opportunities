@@ -69,9 +69,10 @@ export async function serveIsland(
     console.error(`serveIsland: no #${spec.mountId} in the shell`);
     return fallback();
   }
-  const env: IslandEnv = { pathname: url.pathname, search: islandSearch(url), dataset };
+  const env: IslandEnv = { pathname: url.pathname, search, dataset };
 
   let rendered: Rendered;
+  let heading: { title: string; crumb: string } | null = null;
   try {
     const needs = spec.needs(env);
     if (needs.length === 0) return fallback();
@@ -83,15 +84,24 @@ export async function serveIsland(
       })
     );
     rendered = spec.render(env, data);
+    heading = listingHeading(env);
   } catch (err) {
     console.error('serveIsland: falling back to the static shell', err);
     return fallback();
   }
 
+  const shellTitle = text.match(/<title>([^<]*)<\/title>/)?.[1];
+  const title = heading && shellTitle ? decodeEntities(shellTitle).replace(/^[^·]+/, `${heading.title} `) : '';
   const page = new HTMLRewriter()
     // The island no longer fetches its first page, so drop the preload.
     .on('head > link[rel="preload"][as="fetch"]', { element: (el) => void el.remove() })
     .on(`#${spec.mountId}`, { element: (el) => void el.setInnerContent(rendered.html, { html: true }) })
+    // Category pages: the real name in the h1, breadcrumb and <title>.
+    .on('[data-listing-title]', { element: (el) => void (heading && el.setInnerContent(heading.title)) })
+    .on('nav[aria-label="Breadcrumb"] [aria-current="page"]', {
+      element: (el) => void (heading?.crumb && el.setInnerContent(heading.crumb)),
+    })
+    .on('head > title', { element: (el) => void (title && el.setInnerContent(title)) })
     .on('body', {
       element: (el) =>
         void el.append(
@@ -121,6 +131,7 @@ function preview(res: Response, url: URL): Response {
 import {
   categoryNeeds,
   jobListNeeds,
+  listingHeading,
   renderCategory,
   renderJobList,
   renderShard,

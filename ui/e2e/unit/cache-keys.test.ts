@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { islandSearch } from '../../../functions/_lib/build';
+import { categorySlugFromPath } from '../../app/src/components/listing/listingState';
 
 describe('list page cache key params', () => {
   it('keeps only the params the islands read, in a fixed order', () => {
@@ -11,8 +12,43 @@ describe('list page cache key params', () => {
     );
   });
 
+  it('keeps every param that changes the results', () => {
+    const u = new URL(
+      'https://x/jobs/?utm_source=x&category=data&seniority=senior&remote_type=remote&employment_type=full_time&country=ke&sort=recent&l=Nairobi&q=nurse'
+    );
+    expect(islandSearch(u)).toBe(
+      '?q=nurse&l=Nairobi&sort=recent&country=ke&employment_type=full_time&remote_type=remote&seniority=senior&category=data'
+    );
+  });
+
   it('is empty when no island param is present (utm noise shares the page-1 entry)', () => {
     expect(islandSearch(new URL('https://x/jobs/?utm_campaign=launch&r=0.123'))).toBe('');
     expect(islandSearch(new URL('https://x/jobs/'))).toBe('');
+    expect(islandSearch(new URL('https://x/jobs/?q=%20%20'))).toBe('');
+  });
+
+  it('normalises page: dropped without a cursor, clamped with one', () => {
+    expect(islandSearch(new URL('https://x/jobs/?page=7'))).toBe('');
+    expect(islandSearch(new URL('https://x/jobs/?cursor=c&page=99999999999'))).toBe('?cursor=c&page=500');
+    expect(islandSearch(new URL('https://x/jobs/?cursor=c&page=-3'))).toBe('?cursor=c&page=2');
+    expect(islandSearch(new URL('https://x/jobs/?cursor=c&page=abc'))).toBe('?cursor=c&page=2');
+  });
+});
+
+describe('category slug from path', () => {
+  it.each([
+    ['/categories/education/', 'education'],
+    ['/categories/Media_Production', 'media_production'],
+    ['/categories/customer-support/', 'customer-support'],
+  ])('%s -> %s', (path, slug) => expect(categorySlugFromPath(path)).toBe(slug));
+
+  it.each(['/categories/%E0%A4%A/', '/categories/a%3Cb/', '/categories/%20x/', `/categories/${'a'.repeat(65)}/`])(
+    'rejects %s',
+    (path) => expect(categorySlugFromPath(path)).toBeNull()
+  );
+
+  it('has no slug on other paths', () => {
+    expect(categorySlugFromPath('/categories/')).toBeUndefined();
+    expect(categorySlugFromPath('/categories/a/b/')).toBeUndefined();
   });
 });

@@ -161,7 +161,7 @@ async function finish(ctx: Ctx, key: Request, res: Response, url: URL): Promise<
   return withPreviewNoindex(res, url);
 }
 
-async function notFound(ctx: Ctx, url: URL, _kind: ListingKind, status = 404): Promise<Response> {
+export async function notFound(ctx: Ctx, url: URL, _kind: ListingKind, status = 404): Promise<Response> {
   const page = await ctx.env.ASSETS.fetch(new Request(new URL('/404.html', url), { method: 'GET' }));
   const body = new HTMLRewriter()
     .on('head > meta[name="robots"], head > link[rel="canonical"]', { element: (el) => void el.remove() })

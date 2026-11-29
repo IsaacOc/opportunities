@@ -11,6 +11,7 @@ import {
   placeLabel,
   rowDate,
   shortDate,
+  safeExternalUrl,
 } from '@/utils/listing';
 import { employmentTypeLabel, seniorityLabel } from '@/utils/labels';
 import { starOpportunity, unstarOpportunity } from '@/api/candidates';
@@ -99,12 +100,13 @@ export default function OpportunityDetail() {
 
   // After login-to-apply (?apply=1), open the employer URL once for signed-in users.
   useEffect(() => {
-    if (!hasSession || !q.data?.apply_url || autoApplyDone.current) return;
+    const snap = q.data;
+    const applyUrl = safeExternalUrl(snap?.apply_url);
+    if (!hasSession || !snap || !applyUrl || autoApplyDone.current) return;
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     if (params.get('apply') !== '1') return;
     autoApplyDone.current = true;
-    const snap = q.data;
     trackApplyClick({
       canonical_job_id: snap.id,
       slug: snap.slug,
@@ -113,7 +115,7 @@ export default function OpportunityDetail() {
       dwell_ms: 0,
     });
     pingApply(snap.slug);
-    window.open(snap.apply_url, '_blank', 'noopener,noreferrer');
+    window.open(applyUrl, '_blank', 'noopener,noreferrer');
     params.delete('apply');
     const clean =
       window.location.pathname +
@@ -177,7 +179,8 @@ export default function OpportunityDetail() {
     attributes: snap.attributes,
   });
   const expired = isoInPast(actionDeadline);
-  const canApply = !!snap.apply_url && !expired;
+  const applyUrl = safeExternalUrl(snap.apply_url);
+  const canApply = !!applyUrl && !expired;
   const primaryCategory = snap.categories?.[0];
   const place = placeLabel(
     [snap.anchor_location?.city, snap.anchor_location?.region].filter(Boolean).join(', '),
@@ -289,6 +292,7 @@ function ApplyLink({
 }) {
   const { hasSession, ready, login } = useAuth();
   const label = applyCtaLabel(snap, t);
+  const applyUrl = safeExternalUrl(snap.apply_url);
 
   const track = () => {
     trackApplyClick({
@@ -305,8 +309,8 @@ function ApplyLink({
   const openEmployer = () => {
     track();
     pingApply(snap.slug);
-    if (snap.apply_url) {
-      window.open(snap.apply_url, '_blank', 'noopener,noreferrer');
+    if (applyUrl) {
+      window.open(applyUrl, '_blank', 'noopener,noreferrer');
     }
   };
 

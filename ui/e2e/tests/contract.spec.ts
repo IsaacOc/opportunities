@@ -253,4 +253,11 @@ test.describe('fixture-only status cases', () => {
     const embedded = html.match(/<script type="?application\/json"? id="?opportunity-snapshot"?>([\s\S]*?)<\/script>/)![1]!;
     expect(JSON.parse(embedded).description).not.toMatch(/<script|onerror|javascript:/i);
   });
+
+  test('a non-http apply link gets no apply button', async ({ request }) => {
+    const { html } = await get(request, `/jobs/${XSS_SLUG}/`);
+    const body = html.slice(html.indexOf('data-ssr="job"'));
+    expect(body).not.toMatch(/data-testid="?apply-button"?/);
+    expect(body).toMatch(/Browse open jobs/);
+  });
 });

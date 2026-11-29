@@ -1,11 +1,13 @@
 import { readdirSync } from 'node:fs';
 import { expect, test } from '../support/test';
-import { mockBackends } from '../support/mock';
+import { islandReady, mockBackends } from '../support/mock';
 
 test.describe('list paging uses the API cursors as opaque tokens', () => {
   test('Next/Previous walk the pages; deep links survive reload; no offsets sent', async ({ page }) => {
     const calls = await mockBackends(page);
     await page.goto('/jobs/');
+    // The links are real hrefs (server-rendered); click them once the island owns them.
+    await islandReady(page, 'mount-listing');
     const titles = page.getByTestId('job-row-title');
     await expect(titles).toHaveCount(2);
     const first = await titles.allTextContents();

@@ -69,14 +69,60 @@ test('a deep link to page 2 is server-rendered too, and paging continues client-
 test('tracking params share the cached list page; island params do not', async ({ request, viewport }) => {
   test.skip(!!process.env.BASE_URL || (viewport?.width ?? 0) < 768, 'local fixture API only, once per run');
   const apiPort = Number(process.env.FIXTURE_API_PORT || 8790);
-  const hits = async () =>
-    ((await (await fetch(`http://127.0.0.1:${apiPort}/__hits`)).json()) as { hits: number }).hits;
+  // Only this run's renders (a unique l= on /tenders/), so parallel workers and repeats do not count.
+  const hits = async (...match: string[]) =>
+    (
+      (await (
+        await fetch(`http://127.0.0.1:${apiPort}/__hits?${match.map((m) => `match=${encodeURIComponent(m)}`).join('&')}`)
+      ).json()) as { hits: number }
+    ).hits;
+  const run = `cachetest${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const mine = ['kind=tender', run]; // l= is folded into the API's q
 
-  await request.get('/tenders/?utm_source=whatsapp');
-  const after1 = await hits();
-  await request.get('/tenders/?utm_source=x&fbclid=y');
-  expect(await hits()).toBe(after1); // served from the edge cache
+  await request.get(`/tenders/?l=${run}&utm_source=whatsapp`);
+  const after1 = await hits(...mine);
+  expect(after1).toBeGreaterThan(0);
+  await request.get(`/tenders/?utm_source=x&l=${run}&fbclid=y`);
+  expect(await hits(...mine)).toBe(after1); // served from the edge cache
 
-  await request.get('/tenders/?kind=deal&cursor=zz');
-  expect(await hits()).toBeGreaterThan(after1); // a different page: rendered
+  await request.get(`/tenders/?l=${run}&q=laptops`);
+  expect(await hits(...mine, 'laptops')).toBe(1); // a different page: rendered
+});
+
+// Search and filter params are part of the render (and the edge-cache key):
+// without JavaScript the HTML already holds the filtered rows.
+for (const c of [
+  { path: '/jobs/?q=nurse', first: 'Registered Nurse' },
+  { path: '/jobs/?country=NG', first: 'Support Engineer' },
+]) {
+  test(`without JavaScript ${c.path} lists the matching jobs`, async ({ browser }) => {
+    const ctx = await browser.newContext({ javaScriptEnabled: false });
+    const page = await ctx.newPage();
+    // The unfiltered page first, so a cache key that ignored the param would serve it.
+    await page.goto('/jobs/');
+    await page.goto(c.path);
+    await expect(page.getByTestId('job-row-title').first()).toHaveText(c.first);
+    await expect(page.getByTestId('job-row-title').filter({ hasText: 'Enterprise Project Manager' })).toHaveCount(0);
+    await ctx.close();
+  });
+}
+
+test('without JavaScript a category page is headed with the category name', async ({ browser }) => {
+  const ctx = await browser.newContext({ javaScriptEnabled: false });
+  const page = await ctx.newPage();
+  await page.goto('/categories/media_production/');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Media Production jobs');
+  await expect(page.getByRole('navigation', { name: 'Breadcrumb' }).locator('[aria-current="page"]')).toHaveText(
+    'Media Production'
+  );
+  await expect(page).toHaveTitle(/^Media Production jobs ·/);
+  await ctx.close();
+});
+
+test('a slug no category can have is a 404', async ({ request }) => {
+  for (const path of ['/categories/%E0%A4%A/', '/categories/a%3Cb/']) {
+    const res = await request.get(path, { maxRedirects: 0 });
+    expect(res.status(), path).toBe(404);
+    expect(res.headers()['x-robots-tag']).toBe('noindex');
+  }
 });

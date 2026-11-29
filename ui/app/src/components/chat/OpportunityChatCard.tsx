@@ -4,6 +4,7 @@
  */
 
 import { useAuth } from '@/providers/AuthProvider';
+import { safeExternalUrl } from '@/utils/listing';
 
 export type OpportunityChatCardData = {
   title: string;
@@ -58,7 +59,7 @@ type Props = {
 
 export function OpportunityChatCard({ card, className = '' }: Props) {
   const { hasSession, login } = useAuth();
-  const applyURL = card.apply_url?.trim();
+  const applyURL = safeExternalUrl(card.apply_url);
   const href =
     hasSession && applyURL
       ? applyURL

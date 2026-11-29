@@ -21,6 +21,7 @@ import ListingIsland, { listingFirstRequest } from '@/components/listing/Listing
 import { QUERY_KEYS } from '@/constants/queryKeys';
 
 export type { IslandEnv };
+export { listingHeading } from '@/components/listing/ListingBrowser';
 
 /** An API request the island will make on first render. */
 export interface Need {

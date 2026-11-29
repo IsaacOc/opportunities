@@ -12,7 +12,7 @@ import {
   seniorityLabel,
 } from '../../ui/app/src/utils/labels';
 import { kindRoute } from '../../ui/app/src/utils/opportunityHref';
-import { applyHost, displayTitle, monogram, rowDate, shortDate } from '../../ui/app/src/utils/listing';
+import { applyHost, displayTitle, monogram, rowDate, safeExternalUrl, shortDate } from '../../ui/app/src/utils/listing';
 import { daysUntil } from '../../ui/app/src/utils/deadline';
 
 import brand from '../../ui/data/brand.json';
@@ -456,7 +456,7 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
   }
 
   const applyBtn = (cls: string) =>
-    !expired && snap.apply_url
+    !expired && safeExternalUrl(snap.apply_url)
       ? `<a href="${e(loginHref)}" class="${cls}" rel="nofollow" data-testid="apply-button"><span class="min-w-0 break-words">${e(applyLabel)}</span></a>`
       : `<a href="/${route.prefix}/" class="${cls}">Browse open ${e(route.plural.toLowerCase())}</a>`;
 

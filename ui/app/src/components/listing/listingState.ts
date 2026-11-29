@@ -1,6 +1,7 @@
 // All list state lives in the URL, so every view can be shared, bookmarked
 // and reached with Back/Forward.
-import type { SearchParams } from '@/types/search';
+// Relative imports only: the Pages Functions import this file directly.
+import type { SearchParams } from '../../types/search';
 
 export const FILTER_KEYS = [
   'country',
@@ -25,6 +26,9 @@ export interface ListingState {
 
 const SORTS = new Set(['relevance', 'recent', 'closing_soon', 'quality', 'salary_high']);
 
+/** Highest page number a URL can claim; anything above is shown as this. */
+export const MAX_PAGE = 500;
+
 export function readState(
   search: string,
   fixed: Partial<Record<FilterKey, string>> = {}
@@ -48,8 +52,31 @@ export function readState(
     filters,
     sort,
     cursor,
-    page: cursor ? (Number.isFinite(n) && n >= 2 ? n : 2) : 1,
+    page: cursor ? (Number.isFinite(n) && n >= 2 ? Math.min(n, MAX_PAGE) : 2) : 1,
   };
+}
+
+/**
+ * The query params a list page reads, in a fixed order with the same
+ * normalisation as readState: the server renders from this and keys its
+ * edge cache on it, so utm_* and other noise share one entry while every
+ * param that changes the results (q, l, sort, filters, kind, cursor) does
+ * not.
+ */
+export function islandQuery(search: string): string {
+  const p = new URLSearchParams(search);
+  const out = new URLSearchParams();
+  for (const k of ['q', 'l', 'sort', 'kind', ...FILTER_KEYS] as const) {
+    const v = p.get(k)?.trim();
+    if (v) out.set(k, v);
+  }
+  const s = readState(search);
+  if (s.cursor) {
+    out.set('cursor', s.cursor);
+    out.set('page', String(s.page));
+  }
+  const qs = out.toString();
+  return qs ? `?${qs}` : '';
 }
 
 /** Query string for a state, leaving out defaults and the page's fixed filters. */
@@ -79,4 +106,21 @@ export function activeFilterCount(
   fixed: Partial<Record<FilterKey, string>> = {}
 ): number {
   return FILTER_KEYS.filter((k) => s.filters[k] && fixed[k] === undefined).length;
+}
+
+/**
+ * Category key from a /categories/<slug>/ path: undefined when the path has
+ * no slug, null when the slug cannot be a category (bad percent-encoding or
+ * characters no category key uses), so the server can answer 404.
+ */
+export function categorySlugFromPath(pathname: string): string | null | undefined {
+  const m = pathname.match(/^\/categories\/([^/]+)\/?$/);
+  if (!m) return undefined;
+  let slug: string;
+  try {
+    slug = decodeURIComponent(m[1]!);
+  } catch {
+    return null;
+  }
+  return /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(slug) ? slug.toLowerCase() : null;
 }
