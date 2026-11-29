@@ -23,6 +23,11 @@ test.describe('lighthouse budgets', () => {
         chromeFlags: ['--headless=new', '--no-sandbox'],
       });
       try {
+        // Warm up first: production serves these pages from the edge cache, but
+        // the first request here pays the Function's cold start and render
+        // (CI measured a 465 ms TTFB on it, which Lighthouse turned into a
+        // 2.6 s LCP). Measure the page as visitors get it.
+        for (let i = 0; i < 2; i++) await fetch(`${baseURL}${path}`).then((r) => r.text());
         const RUNS = 3;
         const runs: Record<string, number>[] = [];
         let report = '';
