@@ -1,0 +1,208 @@
+import type { Page, Route } from '@playwright/test';
+import { API, ISSUER, mockBackends } from './mock';
+// @ts-ignore -- plain ESM fixture module
+import { JOBS, NOW } from '../fixtures/data.mjs';
+
+/**
+ * Hermetic signed-in candidate. Sign-in runs the app's real OIDC code + PKCE
+ * flow end to end: /login/ → the stub issuer's /oauth2/auth redirects back
+ * to /auth/callback/ with a code, the stub token endpoint answers, and the
+ * auth runtime stores its session exactly as in production. The candidate
+ * API (/matching/*) answers from the state below, which tests can inspect
+ * (what was posted) and change (e.g. make checkout fail).
+ */
+export interface CandidateState {
+  subscription: 'none' | 'active' | 'past_due' | 'cancelled';
+  plan: string | null;
+  /** Ranked matches returned by GET /matching/me/opportunities?filter=matches. */
+  matches: unknown[];
+  saved: unknown[];
+  cvPresent: boolean;
+  draft: { step: 1 | 2 | 3; fields: Record<string, unknown>; messages: unknown[] };
+  /** POST bodies by path, for assertions. */
+  posts: Record<string, unknown[]>;
+  /** Next checkout response: a redirect URL, or an HTTP error. */
+  checkout: { redirect_url?: string; status?: number; error?: string };
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/** N ranked match rows with distinct, recognisable titles. */
+export function makeMatches(n: number): unknown[] {
+  return Array.from({ length: n }, (_, i) => {
+    const base = JOBS[i % JOBS.length];
+    return {
+      match_id: `m-${i}`,
+      opportunity_id: `opp-${i}`,
+      slug: base.slug,
+      title: `Match ${String(i + 1).padStart(2, '0')}: ${base.title.slice(0, 40)}`,
+      kind: 'job',
+      company: base.company,
+      country: base.country,
+      city: 'Nairobi',
+      score: 0.95 - i * 0.01,
+      starred: false,
+      created_at: iso(NOW - i * 3600_000),
+      posted_at: iso(NOW - 2 * DAY),
+      deadline: iso(NOW + 20 * DAY),
+      apply_url: 'https://www.brightermonday.co.ke/listings/x',
+    };
+  });
+}
+
+export function candidateState(over: Partial<CandidateState> = {}): CandidateState {
+  return {
+    subscription: 'none',
+    plan: null,
+    matches: makeMatches(12),
+    saved: [],
+    cvPresent: true,
+    draft: {
+      step: 2,
+      fields: { target_job_title: 'Registered nurse', country: 'KE', preferred_countries: ['KE'] },
+      messages: [],
+    },
+    posts: {},
+    checkout: { redirect_url: 'https://pay.example.test/checkout/abc' },
+    ...over,
+  };
+}
+
+const DISCOVERY = {
+  issuer: ISSUER,
+  authorization_endpoint: `${ISSUER}/oauth2/auth`,
+  token_endpoint: `${ISSUER}/oauth2/token`,
+  jwks_uri: `${ISSUER}/.well-known/jwks.json`,
+  end_session_endpoint: `${ISSUER}/oauth2/sessions/logout`,
+  response_types_supported: ['code'],
+  code_challenge_methods_supported: ['S256'],
+};
+
+function cors() {
+  return {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': '*',
+    'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'access-control-expose-headers': '*',
+  };
+}
+
+function jwt(claims: Record<string, unknown>): string {
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  return `${b64({ alg: 'none', typ: 'JWT' })}.${b64(claims)}.`;
+}
+
+function tokens() {
+  const exp = Math.floor(NOW / 1000) + 3600 * 24 * 365 * 5;
+  return {
+    access_token: jwt({ sub: 'cand-1', exp }),
+    refresh_token: 'refresh-fixture',
+    id_token: jwt({ iss: ISSUER, sub: 'cand-1', email: 'amina@example.test', name: 'Amina W', exp }),
+    token_type: 'Bearer',
+    expires_in: 3600,
+  };
+}
+
+async function body(route: Route): Promise<unknown> {
+  const raw = route.request().postData();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw.length > 200 ? `${raw.slice(0, 200)}…` : raw;
+  }
+}
+
+async function candidateApi(route: Route, s: CandidateState) {
+  const req = route.request();
+  const url = new URL(req.url());
+  const method = req.method();
+  const path = url.pathname.replace(/^\/matching(\/api)?/, '');
+  const json = (status: number, data: unknown) => route.fulfill({ status, headers: cors(), json: data });
+  if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors() });
+  if (method !== 'GET') (s.posts[path] ??= []).push(await body(route));
+
+  if (path === '/me/subscription') {
+    return json(200, {
+      plan: s.plan,
+      status: s.subscription,
+      queued_matches: s.matches.length,
+      delivered_this_week: 0,
+      renews_at: iso(NOW + 30 * DAY),
+    });
+  }
+  if (path === '/me/opportunities') {
+    const filter = url.searchParams.get('filter');
+    const limit = Number(url.searchParams.get('limit') || 20);
+    const rows = filter === 'starred' ? s.saved : filter === 'matches' ? s.matches : [...s.matches];
+    return json(200, { items: rows.slice(0, limit), next_cursor: rows.length > limit ? 'c2' : undefined });
+  }
+  if (path === '/me/cv' && method === 'GET') {
+    return json(200, s.cvPresent ? { ok: true, present: true, placement_ready: true, cv_length: 1200 } : { ok: true, present: false });
+  }
+  if (path === '/me/cv') {
+    s.cvPresent = true;
+    return json(200, { ok: true, cv_length: 1200, fully_processed: true });
+  }
+  if (path === '/me/onboarding' && method === 'GET') return json(200, s.draft);
+  if (path === '/me/onboarding') {
+    const b = (s.posts[path]?.at(-1) ?? {}) as Partial<CandidateState['draft']>;
+    s.draft = { ...s.draft, ...b, fields: { ...s.draft.fields, ...(b.fields ?? {}) } };
+    return json(200, { ok: true });
+  }
+  if (path === '/candidates/onboard') return json(200, { id: 'cand-1', profile_id: 'p-1' });
+  if (path === '/me/matches/refresh') return json(200, { ok: true, matches_written: 0, opps_scanned: 10, reason: 'below_threshold' });
+  if (path === '/billing/checkout' && method === 'POST') {
+    if (s.checkout.status && s.checkout.status >= 400) {
+      return json(s.checkout.status, { error: s.checkout.error ?? 'checkout unavailable' });
+    }
+    return json(200, { prompt_id: 'pr-1', status: 'pending', redirect_url: s.checkout.redirect_url });
+  }
+  if (path.startsWith('/me/saved-jobs')) return json(200, { ok: true });
+  if (path === '/me/profile-fields' || path === '/me/notifications') return json(200, {});
+  if (path.startsWith('/billing/')) return json(200, { items: [] });
+  return json(200, {});
+}
+
+/**
+ * Routes the candidate API and the stub issuer for this context, then signs
+ * in through /login/ and lands on `next`. Returns the live state.
+ */
+export async function signIn(
+  page: Page,
+  state: CandidateState = candidateState(),
+  next = '/dashboard/'
+): Promise<CandidateState> {
+  await mockBackends(page);
+  // Registered after mockBackends, so these routes win (Playwright runs the
+  // most recently registered matching route first).
+  await routeSession(page, state);
+  await page.goto(`/login/?next=${encodeURIComponent(next)}`);
+  await page.waitForURL((u) => u.pathname === next.split(/[?#]/)[0], { timeout: 20_000 });
+  return state;
+}
+
+export async function routeSession(page: Page, state: CandidateState) {
+  await page.route(
+    (url) => url.origin === ISSUER || (url.origin === API && url.pathname.startsWith('/matching')),
+    async (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === API) return candidateApi(route, state);
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors() });
+      if (url.pathname === '/.well-known/openid-configuration') {
+        return route.fulfill({ status: 200, headers: cors(), json: DISCOVERY });
+      }
+      if (url.pathname === '/oauth2/auth') {
+        const back = new URL(url.searchParams.get('redirect_uri')!);
+        back.searchParams.set('code', 'code-fixture');
+        back.searchParams.set('state', url.searchParams.get('state')!);
+        return route.fulfill({ status: 302, headers: { location: back.toString() } });
+      }
+      if (url.pathname === '/oauth2/token') {
+        return route.fulfill({ status: 200, headers: cors(), json: tokens() });
+      }
+      return route.fulfill({ status: 200, headers: cors(), json: {} });
+    }
+  );
+}

@@ -12,8 +12,37 @@ import { feedItemToSnapshot, toCardSnapshot } from './cardSnapshot';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useToast } from '@/hooks/useToast';
 import { openApplyAndTrack } from '@/utils/apply';
+import { canDirectApply, savedJobsRemaining, type TierAccess } from '@/utils/freeTier';
+import { Button } from '@/components/ui/Button';
+import { EmptyState, ErrorState, SkeletonRows } from '@/components/ui/States';
 
-export function SavedJobsPanel() {
+function toCardSnapshot(snap: ApiSnapshot | null): OpportunitySnapshot | null {
+  if (!snap) return null;
+  return {
+    title: snap.title,
+    company: snap.issuing_entity,
+    location: snap.anchor_location
+      ? [snap.anchor_location.city, snap.anchor_location.region, snap.anchor_location.country]
+          .filter(Boolean)
+          .join(', ')
+      : undefined,
+    posted_at: snap.posted_at,
+    deadline: snap.deadline,
+    salary_min: snap.amount_min,
+    salary_max: snap.amount_max,
+    currency: snap.currency,
+    kind: snap.kind,
+  };
+}
+
+export function SavedJobsPanel({
+  tier,
+  onUpgrade,
+}: {
+  /** Free-tier limits; omit for unrestricted. */
+  tier?: TierAccess;
+  onUpgrade?: () => void;
+} = {}) {
   const { t } = useI18n();
   const { push: toast } = useToast();
   const [items, setItems] = useState<FeedItem[]>([]);
@@ -166,13 +195,14 @@ export function SavedJobsPanel() {
     [items, toast]
   );
 
-  // Header always shown when we have a clean shell
+  const remaining = tier ? savedJobsRemaining(items.length, tier) : null;
+  const limit = tier && !tier.paid ? tier.limits.savedJobsLimit : null;
+
   const header = (
-    <div className="mb-4">
-      <h2 className="text-lg font-semibold text-main">Saved for later</h2>
-      <p className="mt-1 text-sm text-secondary">
-        Bookmarks only — not the same as scored Matches. Star roles from Matches or Browse, then
-        apply when ready. Applied roles also appear under Applications.
+    <div className="mb-5">
+      <h2 className="text-2xl font-bold">Saved jobs</h2>
+      <p className="mt-1 text-secondary">
+        Jobs you starred to come back to. Applied ones also show under Applications.
       </p>
     </div>
   );
@@ -181,12 +211,16 @@ export function SavedJobsPanel() {
     return (
       <div>
         {header}
-        <div
-          role="alert"
-          className="rounded-md border border-warning/30 bg-warning-soft p-4 text-sm text-warning-ink"
+        <ErrorState
+          title="We couldn't load your saved jobs"
+          action={
+            <Button size="sm" onClick={() => void load()}>
+              Try again
+            </Button>
+          }
         >
-          {t('feed.loadError')}
-        </div>
+          Check your connection and try again.
+        </ErrorState>
       </div>
     );
   }
@@ -195,12 +229,8 @@ export function SavedJobsPanel() {
     return (
       <div>
         {header}
-        <div className="space-y-3">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="animate-pulse rounded-lg border border-muted bg-surface p-4">
-              <div className="h-4 w-3/4 rounded bg-surface-hover" />
-            </div>
-          ))}
+        <div className="rounded-xl border border-muted bg-surface px-4 sm:px-5">
+          <SkeletonRows count={3} label="Loading saved jobs" />
         </div>
       </div>
     );
@@ -210,26 +240,44 @@ export function SavedJobsPanel() {
     return (
       <div>
         {header}
-        <div className="rounded-lg border border-muted bg-surface p-8 text-center">
-          <p className="text-sm text-secondary">
-            No saved roles yet. Star a match to park it here.
-          </p>
-          <a
-            href="/dashboard/#matches"
-            className="mt-4 inline-block text-sm font-medium text-brand-ink hover:text-brand-ink"
-          >
-            Back to matches →
-          </a>
-        </div>
+        <EmptyState
+          title="Nothing saved yet"
+          action={
+            <Button as="a" href="/dashboard/#matches" size="sm">
+              Go to your shortlist
+            </Button>
+          }
+        >
+          Tap Save on any job to keep it here.
+          {limit != null && ` The free plan keeps up to ${limit}.`}
+        </EmptyState>
       </div>
     );
   }
 
   return (
-    <div className="space-y-3">
+    <div>
       {header}
-      <p className="text-sm text-secondary">{items.length} saved</p>
-      <ul className="space-y-3">
+      <p className="meta mb-3" data-testid="saved-count">
+        {limit != null ? `${items.length} of ${limit} saved` : `${items.length} saved`}
+      </p>
+      {remaining === 0 && limit != null && (
+        <div
+          className="callout mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+          role="status"
+        >
+          <p>
+            You&apos;ve saved {limit} jobs, the most the free plan keeps. Remove one to save
+            another, or upgrade for unlimited saves.
+          </p>
+          {onUpgrade && (
+            <Button size="sm" variant="secondary" className="shrink-0" onClick={onUpgrade}>
+              See plans
+            </Button>
+          )}
+        </div>
+      )}
+      <ul className="ds-list">
         {items.map((it) => (
           <OpportunityCard
             key={it.opportunity_id}
@@ -238,6 +286,7 @@ export function SavedJobsPanel() {
             onStar={onStar}
             onUnstar={onUnstar}
             onApply={onApply}
+            actionsMode={tier && !canDirectApply(tier) ? 'triage' : 'full'}
             isPending={pendingItems.has(it.opportunity_id)}
           />
         ))}

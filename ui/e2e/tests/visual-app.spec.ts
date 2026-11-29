@@ -1,0 +1,56 @@
+import { expect, test, type Page } from '@playwright/test';
+import { candidateState, signIn, type CandidateState } from '../support/session';
+// @ts-ignore -- plain ESM fixture module
+import { NOW } from '../fixtures/data.mjs';
+
+// Visual regression for the signed-in candidate app at 390 and 1440, light
+// and dark. Same rules as tests/visual.spec.ts: runs only in the pinned
+// Playwright image (ui/e2e/visual.sh tests/visual-app.spec.ts).
+const SCREENS: { name: string; next: string; state: () => CandidateState; ready: (p: Page) => Promise<void> }[] = [
+  {
+    name: 'dashboard-free',
+    next: '/dashboard/',
+    state: () => candidateState(),
+    ready: (p) => expect(p.getByTestId('locked-matches')).toBeVisible(),
+  },
+  {
+    name: 'dashboard-paid',
+    next: '/dashboard/',
+    state: () => candidateState({ subscription: 'active', plan: 'starter' }),
+    ready: (p) => expect(p.getByText(/^Match 12:/)).toBeVisible(),
+  },
+  {
+    name: 'onboarding-step1',
+    next: '/onboarding/',
+    state: () => candidateState({ cvPresent: false, draft: { step: 1, fields: {}, messages: [] } }),
+    ready: (p) => expect(p.getByLabel('What job do you want?')).toBeVisible(),
+  },
+  {
+    name: 'paywall',
+    next: '/onboarding/',
+    state: () => candidateState(),
+    ready: (p) => expect(p.getByRole('radiogroup', { name: 'Choose a plan' })).toBeVisible(),
+  },
+];
+
+test.skip(!process.env.VISUAL, 'visual regression runs in the pinned image: ui/e2e/visual.sh');
+
+for (const scheme of ['light', 'dark'] as const) {
+  test.describe(scheme, () => {
+    test.use({ colorScheme: scheme });
+    for (const s of SCREENS) {
+      test(s.name, async ({ page }) => {
+        await page.clock.setFixedTime(new Date(NOW));
+        await signIn(page, s.state(), s.next);
+        await s.ready(page);
+        await page.waitForLoadState('networkidle');
+        await page.evaluate(() => document.fonts.ready);
+        // The account avatar is drawn by a third-party widget; mask it.
+        await expect(page).toHaveScreenshot(`${s.name}--${scheme}.png`, {
+          fullPage: true,
+          mask: [page.locator('#mount-account')],
+        });
+      });
+    }
+  });
+}

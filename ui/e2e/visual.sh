@@ -6,9 +6,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 IMAGE=mcr.microsoft.com/playwright:v1.65.1-noble
+#   ui/e2e/visual.sh [--update] [spec ...]   default spec: tests/visual.spec.ts
 ARGS=()
-if [[ "${1:-}" == "--update" ]]; then ARGS+=(--update-snapshots); fi
+if [[ "${1:-}" == "--update" ]]; then ARGS+=(--update-snapshots); shift; fi
+SPECS=("$@")
+if [[ ${#SPECS[@]} -eq 0 ]]; then SPECS=(tests/visual.spec.ts); fi
 exec docker run --rm --init --ipc=host \
   --user "$(id -u):$(id -g)" -e HOME=/tmp -e CI=1 -e VISUAL=1 -e WRANGLER_SEND_METRICS=false \
   -v "$(cd .. && pwd)":/ui -w /ui/e2e \
-  "$IMAGE" npx playwright test tests/visual.spec.ts "${ARGS[@]}"
+  "$IMAGE" npx playwright test "${SPECS[@]}" "${ARGS[@]}"
