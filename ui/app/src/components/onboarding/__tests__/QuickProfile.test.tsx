@@ -62,6 +62,43 @@ describe('QuickProfile', () => {
     });
   });
 
+  it('a returning remote-only user stays remote, not their home country', () => {
+    const { onContinue } = setup({
+      target_job_title: 'Designer',
+      country: 'KE',
+      preferred_countries: [],
+      preferred_regions: ['remote'],
+    });
+    expect(screen.getByLabelText('Where?')).toHaveValue('REMOTE');
+    fireEvent.click(screen.getByTestId('profile-continue'));
+    expect(onContinue.mock.calls[0]![0]).toMatchObject({
+      country: 'KE',
+      preferred_countries: [],
+      preferred_regions: ['remote'],
+    });
+  });
+
+  it('choosing a country drops the remote region but keeps others', () => {
+    const { onContinue } = setup({
+      target_job_title: 'Designer',
+      country: 'KE',
+      preferred_countries: [],
+      preferred_regions: ['east_africa', 'remote'],
+    });
+    fireEvent.change(screen.getByLabelText('Where?'), { target: { value: 'UG' } });
+    fireEvent.click(screen.getByTestId('profile-continue'));
+    expect(onContinue.mock.calls[0]![0]).toMatchObject({
+      country: 'UG',
+      preferred_countries: ['UG'],
+      preferred_regions: ['east_africa'],
+    });
+  });
+
+  it('a saved country wins over the remote region', () => {
+    setup({ country: 'KE', preferred_countries: ['TZ'], preferred_regions: ['remote'] });
+    expect(screen.getByLabelText('Where?')).toHaveValue('TZ');
+  });
+
   it('uploads a CV straight away and reports success', async () => {
     let resolve!: () => void;
     upload.mockReturnValue(new Promise<void>((r) => (resolve = r)));

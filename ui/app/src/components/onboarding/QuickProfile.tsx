@@ -5,6 +5,14 @@ import { Button } from '@/components/ui/Button';
 import { EXPERIENCE_LEVELS, ONBOARDING_COUNTRIES } from '@/constants/countries';
 import { CvUploadZone, validateCvFile, type CvUploadState } from './CvUploadZone';
 
+/** What "Where?" starts on: a returning remote-only user stays remote. */
+export function initialWhere(f: OnboardingChatFields): string {
+  const first = f.preferred_countries?.[0];
+  if (first) return first;
+  if (f.preferred_regions?.includes('remote')) return 'REMOTE';
+  return f.country ?? '';
+}
+
 function errorText(e: unknown): string {
   return e instanceof Error && e.message ? e.message : 'network error';
 }
@@ -31,7 +39,7 @@ export function QuickProfile({
   const countryId = useId();
   const levelId = useId();
   const [role, setRole] = useState(initial.target_job_title ?? '');
-  const [country, setCountry] = useState(initial.preferred_countries?.[0] ?? initial.country ?? '');
+  const [country, setCountry] = useState(() => initialWhere(initial));
   const [level, setLevel] = useState(initial.experience_level ?? '');
   const [cv, setCv] = useState<CvUploadState>(
     cvOnFile ? { kind: 'done', name: 'Your CV' } : { kind: 'idle' }
@@ -68,6 +76,8 @@ export function QuickProfile({
       return;
     }
     const remote = country === 'REMOTE';
+    // "remote" is the one region this screen sets; picking a country clears it.
+    const otherRegions = (initial.preferred_regions ?? []).filter((r) => r !== 'remote');
     onContinue(
       {
         ...initial,
@@ -75,7 +85,7 @@ export function QuickProfile({
         experience_level: level || initial.experience_level,
         preferred_countries: remote ? [] : [country],
         country: remote ? initial.country : country,
-        preferred_regions: remote ? ['remote'] : initial.preferred_regions,
+        preferred_regions: remote ? [...otherRegions, 'remote'] : otherRegions,
         job_search_status: initial.job_search_status ?? 'actively_looking',
       },
       cv.kind === 'done'

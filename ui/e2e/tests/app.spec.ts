@@ -161,6 +161,29 @@ test.describe('server-enforced free limits (#242)', () => {
   });
 });
 
+test.describe('locked preview fits its prompt', () => {
+  for (const extra of [1, 2]) {
+    test(`${extra} locked: the whole upgrade prompt is inside the section and usable`, async ({ page }) => {
+      const state = candidateState({ matches: makeMatches(freeTier.visibleMatches + extra) });
+      await signIn(page, state, '/dashboard/');
+      const section = page.getByTestId('locked-matches');
+      await expect(section.getByTestId('locked-match')).toHaveCount(extra);
+      const box = (await section.boundingBox())!;
+      for (const el of [
+        section.getByRole('heading', { name: /more match(es)? fits? your profile/ }),
+        section.getByText(/Upgrade to see every match/),
+        section.getByRole('button', { name: 'See plans' }),
+      ]) {
+        const b = (await el.boundingBox())!;
+        expect(b.y).toBeGreaterThanOrEqual(box.y);
+        expect(b.y + b.height).toBeLessThanOrEqual(box.y + box.height + 0.5);
+      }
+      await section.getByRole('button', { name: 'See plans' }).click();
+      await expect(page).toHaveURL(/#billing$/);
+    });
+  }
+});
+
 test.describe('paywall', () => {
   test('tapping plans only selects; Continue starts checkout for the selected plan', async ({ page }) => {
     const state = candidateState({ checkout: { redirect_url: `${PAY_HOST}/checkout/abc` } });

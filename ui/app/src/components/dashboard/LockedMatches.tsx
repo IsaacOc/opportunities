@@ -20,9 +20,11 @@ export function LockedMatches({
     <section
       aria-labelledby="locked-matches-h"
       data-testid="locked-matches"
-      className="relative overflow-hidden rounded-xl border border-muted bg-surface"
+      className="grid overflow-hidden rounded-xl border border-muted bg-surface"
     >
-      <ul aria-hidden="true" className="select-none blur-[3px]">
+      {/* List and prompt share one grid cell: the section is as tall as the
+          taller of the two, so a short list (1-2 locked) never clips the prompt. */}
+      <ul aria-hidden="true" className="pointer-events-none select-none blur-[3px] [grid-area:1/1]">
         {Array.from({ length: count }, (_, i) => (
           <li
             key={i}
@@ -41,7 +43,7 @@ export function LockedMatches({
           </li>
         ))}
       </ul>
-      <div className="absolute inset-0 flex items-end justify-center bg-gradient-to-b from-surface/20 to-surface/70 p-4 sm:items-center">
+      <div className="relative z-10 flex items-end justify-center bg-gradient-to-b from-surface/20 to-surface/70 p-4 [grid-area:1/1] sm:items-center">
         <div className="max-w-sm rounded-xl bg-surface px-5 py-5 text-center shadow-pop">
           <h3 id="locked-matches-h" className="text-xl font-bold">
             {label} more {one ? 'match fits' : 'matches fit'} your profile
