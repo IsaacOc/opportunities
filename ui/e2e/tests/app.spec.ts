@@ -185,24 +185,29 @@ test.describe('locked preview fits its prompt', () => {
 });
 
 test.describe('paywall', () => {
-  test('tapping plans only selects; Continue starts checkout for the selected plan', async ({ page }) => {
+  test('only Starter is offered; Continue starts checkout for it', async ({ page }) => {
     const state = candidateState({ checkout: { redirect_url: `${PAY_HOST}/checkout/abc` } });
     await signIn(page, state, '/onboarding/');
     await stubPaymentPage(page);
     const group = page.getByRole('radiogroup', { name: 'Choose a plan' });
     await expect(group).toBeVisible();
-
-    await group.getByRole('radio', { name: /managed/i }).click();
-    await group.getByRole('radio', { name: /starter/i }).click();
-    await group.getByRole('radio', { name: /managed/i }).click();
-    await expect(group.getByRole('radio', { name: /managed/i })).toHaveAttribute('aria-checked', 'true');
+    await expect(group.getByRole('radio')).toHaveCount(1);
+    await expect(group.getByRole('radio', { name: /starter/i })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByText(/managed|dedicated agent|priority/i)).toHaveCount(0);
     // Selecting never navigates or calls checkout.
+    await group.getByRole('radio', { name: /starter/i }).click();
     await expect(page).toHaveURL(/\/onboarding\/$/);
     expect(state.posts['/billing/checkout']).toBeUndefined();
 
     await page.getByTestId('confirm-payment').click();
     await page.waitForURL(`${PAY_HOST}/checkout/abc`);
-    expect(state.posts['/billing/checkout']).toEqual([expect.objectContaining({ plan_id: 'managed' })]);
+    expect(state.posts['/billing/checkout']).toEqual([expect.objectContaining({ plan_id: 'starter' })]);
+  });
+
+  test('an old ?plan=managed link still lands on Starter', async ({ page }) => {
+    await signIn(page, candidateState(), '/onboarding/?plan=managed');
+    const group = page.getByRole('radiogroup', { name: 'Choose a plan' });
+    await expect(group.getByRole('radio', { name: /starter/i })).toHaveAttribute('aria-checked', 'true');
   });
 
   test('a checkout failure is shown, nothing is charged, and it can be retried', async ({ page }) => {

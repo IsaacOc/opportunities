@@ -435,7 +435,6 @@ export interface Strings {
   'onboard.countryPlaceholder': string;
   'onboard.planUpgradeHint': string;
   'onboard.matchesPerWeek': string;
-  'onboard.includesAgent': string;
   'onboard.agreeTermsLabel': string;
   'onboard.agreeTermsAnd': string;
   'onboard.paymentRedirectHint': string;
@@ -881,7 +880,6 @@ const en: Strings = {
   'onboard.planUpgradeHint':
     'You can upgrade or cancel any time. All plans include AI matches at 70%+ fit and email digests.',
   'onboard.matchesPerWeek': 'Up to {count} matches per week',
-  'onboard.includesAgent': 'Includes a dedicated agent',
   'onboard.agreeTermsLabel': 'I agree to the',
   'onboard.agreeTermsAnd': 'and',
   'onboard.paymentRedirectHint':

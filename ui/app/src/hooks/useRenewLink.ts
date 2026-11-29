@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MeSubscription } from '@/api/profile';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
-import type { PlanId } from '@/utils/plans';
+import { offeredPlan, type PlanId } from '@/utils/plans';
 import { renewalOpen, renewPlanFrom, withoutRenew } from '@/utils/pass';
 
 export type RenewState =
@@ -25,7 +25,8 @@ export function useRenewLink(sub: MeSubscription | undefined): {
   const [state, setState] = useState<RenewState>({ kind: 'idle' });
   const done = useRef(false);
 
-  const renew = async (plan: PlanId) => {
+  const renew = async (requested: PlanId) => {
+    const plan = offeredPlan(requested);
     setState({ kind: 'starting', plan });
     try {
       await startCheckoutAndNavigate({ plan_id: plan });

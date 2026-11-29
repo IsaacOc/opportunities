@@ -23,7 +23,9 @@ describe('one-month pass helpers', () => {
 
   it('reads and strips the renew link', () => {
     expect(renewPlanFrom('?renew=starter')).toBe('starter');
-    expect(renewPlanFrom('?renew=pro')).toBe('managed');
+    // Retired plans renew as Starter (only Starter is offered).
+    expect(renewPlanFrom('?renew=pro')).toBe('starter');
+    expect(renewPlanFrom('?renew=managed')).toBe('starter');
     expect(renewPlanFrom('?renew=evil')).toBeNull();
     expect(renewPlanFrom('')).toBeNull();
     expect(withoutRenew('https://x.test/dashboard/?renew=starter&tab=a#billing')).toBe(

@@ -1,8 +1,10 @@
 {{/*
-  Pricing cards — two paid tiers only. Mirrors ui/app/src/utils/plans.ts.
-  USD defaults; optional /billing/plans fetch localizes currency labels.
+  Pricing: one paid plan (Starter, a one-month pass that never renews on its
+  own) and the one-off CV report. More tiers only once auto-apply is real.
+  Mirrors ui/app/src/utils/plans.ts (OFFERED_PLANS). USD defaults; the
+  /billing/plans fetch localizes the Starter price.
 */}}
-<div class="mx-auto grid max-w-4xl grid-cols-2 gap-4 sm:gap-6">
+<div class="mx-auto grid max-w-md grid-cols-1 gap-4 sm:gap-6">
 
   <article class="flex flex-col rounded-2xl border border-muted bg-surface p-5 shadow-sm sm:p-8" data-plan="starter">
     <header class="pb-5">
@@ -15,9 +17,10 @@
     </header>
     <ul class="flex-1 space-y-2 border-t border-muted pt-5 text-sm text-secondary" role="list">
       {{ range slice
-        "Up to 5 matches / week"
+        "Up to 5 matches a week"
         "Email digests"
-        "Match scores + apply links"
+        "Match scores and apply links"
+        "No automatic renewal"
       }}
       <li class="flex items-start gap-2.5">
         <svg class="mt-0.5 h-4 w-4 shrink-0 text-brand-ink" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
@@ -26,37 +29,19 @@
       {{ end }}
     </ul>
     <a href="/onboarding/?plan=starter" data-login-cta data-plan="starter"
-       class="btn-secondary mt-8 block">
+       class="btn-primary btn-block mt-8">
       Get Starter
     </a>
   </article>
 
-  <article class="relative flex flex-col rounded-2xl border-2 border-brand bg-surface p-5 shadow-md sm:p-8" data-plan="managed">
-    <header class="pb-5">
-      <h3 class="text-sm font-semibold uppercase tracking-wider text-secondary">Managed</h3>
-      <p class="mt-4 flex flex-wrap items-baseline gap-x-1" data-role="price">
-        <span class="text-3xl font-bold tracking-tight text-main sm:text-4xl" data-role="amount">US$200</span>
-        <span class="text-sm text-secondary">one-month pass</span>
-      </p>
-      <p class="mt-1 hidden text-xs text-secondary" data-role="usd-note"></p>
-    </header>
-    <ul class="flex-1 space-y-2 border-t border-muted pt-5 text-sm text-secondary" role="list">
-      {{ range slice
-        "Unlimited matches"
-        "Priority alerts"
-        "Email digests"
-      }}
-      <li class="flex items-start gap-2.5">
-        <svg class="mt-0.5 h-4 w-4 shrink-0 text-brand-ink" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
-        <span>{{ . }}</span>
-      </li>
-      {{ end }}
-    </ul>
-    <a href="/onboarding/?plan=managed" data-login-cta data-plan="managed"
-       class="btn-primary mt-8 block">
-      Get Managed
-    </a>
+  <article class="flex flex-col gap-3 rounded-2xl bg-surface-muted p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6" data-product="cv-report">
+    <div class="min-w-0">
+      <h3 class="font-semibold text-main">CV report <span class="font-normal text-secondary">· US$2, one-off</span></h3>
+      <p class="mt-1 text-sm text-secondary">An ATS check of your CV against the jobs you match, emailed to you.</p>
+    </div>
+    <a href="/dashboard/#cv" data-login-cta class="btn-secondary shrink-0">Get the report</a>
   </article>
+
 </div>
 
 <p id="pricing-provider-hint" class="mx-auto mt-6 max-w-4xl text-center text-sm text-secondary"></p>
@@ -71,7 +56,7 @@
   })();
   var hint = document.getElementById("pricing-provider-hint");
   if (hint) {
-    hint.textContent = "Pay securely with card or mobile money via Flutterwave.";
+    hint.textContent = "Pay securely by card, mobile money or bank transfer.";
   }
   if (!base) return;
   var url = base.replace(/\/$/, "") + "/billing/plans";
@@ -110,6 +95,6 @@
         }
       });
     })
-    .catch(function () { /* keep USD defaults $10 / $200 */ });
+    .catch(function () { /* keep the USD default $10 */ });
 })();
 </script>

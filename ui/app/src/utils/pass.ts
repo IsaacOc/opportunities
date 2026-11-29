@@ -2,7 +2,7 @@
 // month can be bought in the last week of a pass (it starts when the
 // current one ends); the backend enforces the same window
 // (pkg/billing RenewalOpensBefore).
-import { normalizePlan, type PlanId } from '@/utils/plans';
+import { normalizePlan, offeredPlan, type PlanId } from '@/utils/plans';
 
 export const RENEWAL_OPENS_DAYS = 7;
 const DAY = 24 * 60 * 60 * 1000;
@@ -26,7 +26,9 @@ export function passDate(accessUntil: string | undefined | null): string {
 
 /** The plan in a renew link (/dashboard/?renew=<plan>#billing), or null. */
 export function renewPlanFrom(search: string): PlanId | null {
-  return normalizePlan(new URLSearchParams(search).get('renew'));
+  const plan = normalizePlan(new URLSearchParams(search).get('renew'));
+  // Only offered plans are sold: a renew link for a retired plan buys Starter.
+  return plan ? offeredPlan(plan) : null;
 }
 
 /** The same URL without ?renew=, so Back or a reload never starts checkout again. */

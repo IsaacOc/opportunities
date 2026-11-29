@@ -32,7 +32,7 @@ for (const legacy of [false, true]) {
   });
 }
 
-test('last week of a pass: "Buy next month" opens checkout for the same plan', async ({ page }) => {
+test('last week of a pass: "Buy next month" opens checkout, for Starter (the only plan offered)', async ({ page }) => {
   const state = candidateState({
     subscription: 'active',
     plan: 'managed',
@@ -43,7 +43,8 @@ test('last week of a pass: "Buy next month" opens checkout for the same plan', a
   await stubPay(page);
   await page.getByTestId('buy-next-month').click();
   await page.waitForURL(`${PAY}/checkout/next`);
-  expect(state.posts['/billing/checkout']).toEqual([expect.objectContaining({ plan_id: 'managed' })]);
+  // A holder of the retired Managed plan renews as Starter.
+  expect(state.posts['/billing/checkout']).toEqual([expect.objectContaining({ plan_id: 'starter' })]);
 });
 
 test('renew link from the email opens checkout once, then leaves the URL clean', async ({ page }) => {
