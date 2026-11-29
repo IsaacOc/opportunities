@@ -36,12 +36,22 @@ import { useUserContext } from '@/hooks/useUserContext';
 import { UserStageBanner } from '@/components/UserStageBanner';
 import { BRAND } from '@design/brand';
 
-/** Map legacy hashes and query to canonical section + optional settings tab. */
-function resolveRoute(): { section: SectionId; settingsTab?: SettingsTab } {
-  const hash = window.location.hash.replace('#', '').split('?')[0] ?? '';
-  const params = new URLSearchParams(window.location.search);
+/**
+ * Map legacy hashes and query to canonical section + optional settings tab.
+ * The hash wins: ?tab=subscription (from emails) only applies when the hash
+ * does not name another section, so it can never trap the user in Settings.
+ */
+export function resolveRoute(
+  hashIn = window.location.hash,
+  search = window.location.search
+): { section: SectionId; settingsTab?: SettingsTab } {
+  const hash = hashIn.replace('#', '').split('?')[0] ?? '';
+  const params = new URLSearchParams(search);
 
-  if (hash === 'billing' || params.get('tab') === 'subscription') {
+  if (
+    hash === 'billing' ||
+    (params.get('tab') === 'subscription' && (!hash || hash === 'settings'))
+  ) {
     return { section: 'settings', settingsTab: 'subscription' };
   }
   if (hash === 'tools' || hash === 'preferences') {
@@ -105,6 +115,12 @@ export default function Dashboard() {
       setSettingsTab('subscription');
     } else if (next !== 'settings') {
       setSettingsTab(undefined);
+    }
+    // Drop a one-off ?tab= from an email link once the user moves on.
+    if (new URLSearchParams(window.location.search).has('tab')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('tab');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
     }
     window.location.hash = next;
     setActiveSection(next);
