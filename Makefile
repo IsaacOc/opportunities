@@ -142,14 +142,13 @@ ui-visual:
 ui-visual-update:
 	ui/e2e/visual.sh --update
 
-# Lighthouse budgets (mobile) for home, jobs and a job page, against a build
-# whose API points at the local fixture server. Run `make ui-build` first.
-ui-lighthouse:
-	cd ui/e2e && node lighthouse/run.mjs
-
 # Design-system checks: palette lock and token contrast.
 ui-design-check:
 	cd ui && node design/lint-colors.mjs && node --test design/*.test.mjs
+
+# Lighthouse budget gate (ui/e2e/lighthouse-budget.json) on the built site.
+ui-lighthouse:
+	cd ui/e2e && LIGHTHOUSE=1 npx playwright test tests/lighthouse.spec.ts --project=desktop
 
 # Vite :5173 (app) / :5174 (admin) + Hugo :5171 + CF-redirects proxy :5170.
 # Browser entrypoint is always http://localhost:5170/ (proxy applies the
