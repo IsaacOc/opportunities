@@ -18,15 +18,22 @@ import { resolveUserStage } from '@/utils/userStage';
 
 /**
  * Sanitize a stashed return path. Only same-origin relative paths are
- * allowed — rejects protocol-relative (`//evil.com`) and absolute URLs.
+ * allowed: rejects absolute URLs and anything that is, or normalises to, a
+ * protocol-relative URL. The check runs on the NORMALISED path, because dot
+ * segments and backslashes collapse: `/.//evil.com`, `/%2e//evil.com`,
+ * `/a/..//evil.com` and `/./\evil.com` all become `//evil.com`, which a
+ * browser treats as another host.
  */
 export function sanitizeReturnTo(raw: string | null | undefined): string {
   if (!raw || typeof raw !== 'string') return '/';
   const trimmed = raw.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '/';
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) return '/';
   try {
     const u = new URL(trimmed, 'http://local.invalid');
-    return (u.pathname || '/') + (u.search || '') + (u.hash || '');
+    if (u.origin !== 'http://local.invalid') return '/';
+    const path = u.pathname || '/';
+    if (path.startsWith('//') || path.startsWith('/\\')) return '/';
+    return path + (u.search || '') + (u.hash || '');
   } catch {
     return '/';
   }

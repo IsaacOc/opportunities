@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/stawi-opportunities/opportunities/pkg/backoff"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
 
@@ -411,10 +412,11 @@ func endpointStatusReason(code int) string {
 }
 
 // backoffWait sleeps before a retry: the provider's Retry-After when
-// present (capped 60s), else exponential (2,4,8s capped 30s). Returns ctx.Err()
-// if the context is cancelled while waiting.
+// present (capped 60s), else exponential with jitter (about 2,4,8s, capped
+// 30s), so concurrent peels throttled together do not retry in lockstep.
+// Returns ctx.Err() if the context is cancelled while waiting.
 func backoffWait(ctx context.Context, attempt int, retryAfter string) error {
-	wait := min(time.Duration(1<<uint(attempt))*time.Second, 30*time.Second)
+	wait := backoff.Jittered(2*time.Second, 30*time.Second, attempt)
 	if secs, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && secs > 0 {
 		wait = min(time.Duration(secs)*time.Second, 60*time.Second)
 	}
@@ -592,11 +594,26 @@ func (e *Extractor) embed(ctx context.Context, text string) ([]float32, error) {
 			req.Header.Set("Authorization", "Bearer "+e.embeddingAPIKey)
 		}
 		resp, err := e.client.Do(req)
-		if err != nil {
-			release()
-			return nil, fmt.Errorf("embed: request: %w", err)
-		}
 		release()
+		if err != nil {
+			// The embeddings POST is idempotent and the worker's client has
+			// no Frame retry underneath, so a transport error (connection
+			// reset, EOF) is retried here with the same jittered backoff as
+			// 429/5xx. A cancelled caller is never retried.
+			if ctx.Err() != nil {
+				// Report the cancellation, not the transport error it
+				// raced with: callers branch on context.Canceled.
+				return nil, fmt.Errorf("embed: request: %w (last error: %v)", ctx.Err(), err)
+			}
+			lastErr = fmt.Errorf("embed: request: %w", err)
+			if attempt == maxAttempts {
+				break
+			}
+			if werr := backoffWait(ctx, attempt, ""); werr != nil {
+				return nil, werr
+			}
+			continue
+		}
 
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
@@ -632,7 +649,7 @@ func (e *Extractor) embed(ctx context.Context, text string) ([]float32, error) {
 		}
 		return out.Data[0].Embedding, nil
 	}
-	return nil, fmt.Errorf("embed: rate-limited after %d attempts: %w", maxAttempts, lastErr)
+	return nil, fmt.Errorf("embed: failed after %d attempts: %w", maxAttempts, lastErr)
 }
 
 func (e *Extractor) waitForEmbeddingTurn(ctx context.Context) (func(), error) {
