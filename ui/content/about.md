@@ -1,11 +1,11 @@
 ---
-title: "About Stawi Jobs"
-description: "How Stawi Jobs works, what we do, and who we're building it for."
+title: "About Stawi CV"
+description: "How Stawi CV works, what we do, and who we're building it for."
 ---
 
 ## Our mission
 
-Stawi Jobs is a live, curated job board. We aggregate openings from companies
+Stawi CV is a live, curated job board. We aggregate openings from companies
 hiring worldwide, run them through a quality gate, and surface the ones most
 relevant to you.
 
@@ -27,4 +27,4 @@ employer's own application flow so you control what goes in and when.
 ## Contact
 
 For questions, partnerships, or employer enquiries, reach us at
-[jobs@stawi.org](mailto:jobs@stawi.org).
+[hello@stawicv.com](mailto:hello@stawicv.com).

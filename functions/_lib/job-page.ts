@@ -13,7 +13,7 @@ import {
 } from '../../ui/app/src/utils/labels';
 import { kindRoute } from '../../ui/app/src/utils/opportunityHref';
 
-export const SITE_NAME = 'Stawi Jobs';
+export const SITE_NAME = 'Stawi CV';
 
 export interface JobSnapshot {
   schema_version?: number;

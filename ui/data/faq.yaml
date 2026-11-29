@@ -1,10 +1,10 @@
 categories:
   - category: "Getting Started"
     questions:
-      - q: "What is Stawi Jobs?"
-        a: "Stawi Jobs helps you find relevant roles from many boards and company career pages. Browse free, upload a CV to get a free match shortlist, then subscribe only if you want more weekly matches and email digests."
-      - q: "Is Stawi Jobs free?"
-        a: "Yes for browsing jobs and for free proof tools (CV ATS score, job-fit checker, and a capped match shortlist). Paid plans unlock higher match caps and digests: Starter ($10/mo) and Managed ($200/mo unlimited discovery + priority alerts)."
+      - q: "What is Stawi CV?"
+        a: "Stawi CV helps you find relevant roles from many boards and company career pages. Browse free, upload a CV to get a free match shortlist, then subscribe only if you want all your matches and email digests."
+      - q: "Is Stawi CV free?"
+        a: "Yes for browsing jobs and for free proof tools (CV ATS score, job-fit checker, and a capped match shortlist). The Starter plan ($10 a month) unlocks all your matches and email digests."
       - q: "Do I need an account to search?"
         a: "No. You can browse and search jobs without signing up. You need a free account to apply (we open the employer page and can track applications). An account also unlocks save, matches, free tools, and subscriptions."
       - q: "How do I create an account?"
@@ -30,14 +30,14 @@ categories:
 
   - category: "Billing & Plans"
     questions:
-      - q: "What's the difference between Starter and Managed?"
-        a: "Starter ($10/month): up to 5 AI matches per week plus digests. Managed ($200/month): unlimited discovery, priority match alerts, and uncapped match feed. Both open employer apply links; you apply yourself."
+      - q: "What do I get with Starter?"
+        a: "Starter ($10/month): every AI match at 70%+ fit with its score, email digests (daily, twice daily or weekly) and the employer apply links. You apply yourself."
       - q: "Do you auto-apply to jobs for me?"
         a: "Not today. We open the employer apply page and can track that you applied. True auto-apply is not offered until we can do it reliably."
       - q: "Can I cancel any time?"
         a: "Yes. Plans are month-to-month. Cancel from the dashboard; access continues through the paid period."
       - q: "What payment methods are accepted?"
-        a: "Card and mobile money via Flutterwave (including M-Pesa where available)."
+        a: "Card or mobile money (including M-Pesa where available), depending on your country."
 
   - category: "Listings & Quality"
     questions:

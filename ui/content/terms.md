@@ -1,16 +1,16 @@
 ---
 title: "Terms of Service"
-description: "The rules for using Stawi Jobs."
+description: "The rules for using Stawi CV."
 ---
 
 _Last updated: April 2026._
 
-These terms govern your use of Stawi Jobs ("the Service"), operated by
+These terms govern your use of Stawi CV ("the Service"), operated by
 Stawi ("we", "us"). By using the Service, you agree to them.
 
 ## What we do
 
-Stawi Jobs aggregates public job listings from employers and third-party
+Stawi CV aggregates public job listings from employers and third-party
 job boards, applies quality checks, and presents them for your personal,
 non-commercial use. Every listing links to the employer's own
 application page — we do not apply on your behalf.
@@ -21,7 +21,7 @@ ranges, or the accuracy of listings sourced from employers.
 ## Your account
 
 You're responsible for keeping your account credentials secure. Notify
-us immediately at [jobs@stawi.org](mailto:jobs@stawi.org) if you
+us immediately at [hello@stawicv.com](mailto:hello@stawicv.com) if you
 suspect your account has been compromised.
 
 You must be at least 16 years old to create an account, or the minimum
@@ -79,4 +79,4 @@ acceptance.
 
 ## Contact
 
-[jobs@stawi.org](mailto:jobs@stawi.org).
+[hello@stawicv.com](mailto:hello@stawicv.com).
