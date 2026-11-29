@@ -108,7 +108,8 @@
 <!-- CSS: served from /css/main.css (pre-built by PostCSS+Tailwind).
      In dev, rebuild with: cd ui && npx postcss assets/css/main.css -o static/css/main.css
      In production (CF Pages / make ui-build), the Makefile runs postcss before hugo. -->
-<link rel="stylesheet" href="/css/main.css">
+{{/* Versioned by content: browsers and the edge-cache build key (functions/_lib/build.ts) pick up a new stylesheet. */}}
+<link rel="stylesheet" href="/css/main.css?v={{ substr (readFile "static/css/main.css" | md5) 0 10 }}">
 
 <!-- Warm auth + jobs-API connections so the first click / snapshot
      fetch / search doesn't pay cold DNS + TLS latency. Job bodies load
