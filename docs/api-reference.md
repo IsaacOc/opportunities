@@ -14,20 +14,84 @@ After strip_prefix, handlers are relative to the service root:
 
 | Surface | Purpose |
 |---------|---------|
-| `GET /api/search` | Opportunity search (BM25 via `lakebase_text` on Neon) |
+| `GET /api/search` | Opportunity search (`search_tsv` GIN index; BM25 via `lakebase_text` when installed, else `ts_rank`) |
 | `GET /api/opportunities/{slug}` | Opportunity detail by slug (**canonical**) |
-| `GET /api/opportunities/{slug}/related` | Similar / related listings (same kind + title tokens; excludes self) |
+| `GET /api/opportunities/{slug}/related` | Genuinely similar listings (embedding nearest neighbours) and the same employer's other listings; see [Related listings](#related-listings) |
 | `GET /api/opportunities/top` | Top listings |
 | `GET /api/opportunities/latest` | Latest listings |
 | `GET /api/jobs/{slug}` | **Legacy alias** of detail (compat during cutover) |
-| `GET /healthz` | Liveness |
+| `GET /livez` | Liveness: no dependency checks (Frame) |
+| `GET /readyz` | Readiness: database ping, cached 5 s (Frame) |
+| `GET /healthz` | Frame's deprecated alias of `/readyz` |
 
 Every opportunity returned by discovery includes a non-empty `apply_url` when
 present in the serving row.
 
-`SEARCH_BACKEND=lakebase_text` (default). Ranking uses `lakebase_bm25` when
-the extension is present; otherwise `ts_rank` on the same `search_tsv` column
-(tests / local Postgres). `pg_search` is retired.
+`SEARCH_BACKEND=tsvector` (default; `lakebase_text` is its old name) matches
+`q` with `search_tsv @@ websearch_to_tsquery` on the GIN index. Ranking uses
+`lakebase_bm25` when the extension is present; otherwise `ts_rank`.
+`SEARCH_BACKEND=plain` matches with ILIKE, a sequential scan of the live rows,
+and is only an escape hatch. `pg_search` is retired.
+
+### Related listings
+
+`GET /api/opportunities/{slug}/related?limit=8&company_limit=6` (also
+`/api/jobs/{slug}/related`). `limit` 1..24 (default 8) sizes `similar`;
+`company_limit` 1..12 (default 6) sizes `same_company`. A listing that is not
+live answers like the detail endpoint (404 hidden or unknown, 410 closed or
+expired). Cached like the detail endpoint.
+
+```json
+{
+  "source_slug": "senior-accountant-acme-nairobi",
+  "similar": [
+    {"id": "...", "slug": "...", "title": "...", "company": "...", "...": "every search-result field",
+     "similarity": 0.81}
+  ],
+  "same_company": {
+    "name": "Acme Ltd",
+    "results": [ { "...": "search-result fields" } ]
+  },
+  "count": 1,
+  "results": [ "same array as similar, for clients that predate the split" ]
+}
+```
+
+- `similar`: the listing's nearest neighbours by embedding (pgvector HNSW,
+  cosine), restricted to the same kind and to live listings; never the listing
+  itself. Near-identical postings (same title at the same employer) collapse to
+  the closest. A neighbour must reach the similarity floor
+  (`RELATED_MIN_SIMILARITY`, default 0.55; 0.60 when either listing has no
+  specific category) and sit in a compatible category (a nurse is never
+  related to a developer). The same employer's listings are left out (an
+  employer's boilerplate makes its own listings look alike) and are in
+  `same_company`. Order is cosine similarity plus small boosts for the same
+  category, seniority and place; `similarity` (0..1) is the raw cosine
+  similarity. The list can be shorter than `limit`, or empty: fewer, not worse.
+- `same_company`: the employer's other live listings (any kind), newest first,
+  without the listing itself. Employers match on a normalised name (case,
+  punctuation, a leading "The" and legal forms such as Ltd, Inc, LLC, PLC,
+  GmbH are ignored; `opportunities.company_key`). Placeholder employers
+  ("Confidential", "Our client", "Undisclosed", a recruitment agency, ...) and
+  listings without an employer get `{"name": null, "results": []}`. `name` is
+  the source listing's own spelling.
+- A listing without an embedding (not embedded yet, or a kind that is not
+  embedded) gets a text-search `similar` list without `similarity`;
+  `same_company` is unaffected.
+- Cost: one database statement per request (the listing, its neighbours and
+  its employer's listings together).
+
+List rows (search, feed, categories, top, latest, related) carry a plain-text
+`snippet`, never the description; the detail endpoint returns the full body.
+A search's match count and the facets of a kind are cached for
+`AGGREGATE_CACHE_TTL` (default 60s; 0 disables).
+
+Anonymous reads send `Cache-Control: public, max-age=…, s-maxage=…,
+stale-while-revalidate=…` so Cloudflare can serve repeats; a request carrying
+`Authorization` or a cookie gets `private, no-store`, and a 5xx or 429
+`no-store`. The feed without `?country=` picks its local tier from
+`CF-IPCountry`, so that response gets no `s-maxage` (Cloudflare ignores
+`Vary`); clients that want it edge-cached pass `country` explicitly.
 
 ## Candidate surface (`apps/matching`)
 
