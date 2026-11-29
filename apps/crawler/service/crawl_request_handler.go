@@ -1,11 +1,13 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/pitabwire/frame/v2"
@@ -139,6 +141,10 @@ type CrawlRequestDeps struct {
 	// crawling via their registered connector even if they have a recipe — the
 	// rollout kill-switch (RECIPE_ENABLED).
 	RecipeEnabled bool
+
+	// HostLimiter spaces recipe-crawl requests per host, shared by every
+	// source in the process (politeness). Nil: only recipe delay_ms applies.
+	HostLimiter *recipe.HostLimiter
 }
 
 // useRecipePath reports whether a crawl should use the deterministic recipe
@@ -189,6 +195,19 @@ func NewCrawlRequestHandler(deps CrawlRequestDeps) *CrawlRequestHandler {
 		deps.Owner = "crawler-" + xid.New().String()
 	}
 	return &CrawlRequestHandler{deps: deps}
+}
+
+// sameCursor reports whether two resume cursors denote the same position
+// (compared as JSON values, so formatting does not matter).
+func sameCursor(a, b json.RawMessage) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return len(a) == len(b)
+	}
+	var va, vb any
+	if json.Unmarshal(a, &va) != nil || json.Unmarshal(b, &vb) != nil {
+		return bytes.Equal(a, b)
+	}
+	return reflect.DeepEqual(va, vb)
 }
 
 // sliceLeaseToken is the run lease owner for one slice: the process owner
@@ -429,9 +448,15 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	if run != nil {
 		resumeCursor, resumePageIdx, resumeLastURL = run.Cursor, run.PageIdx, run.LastURL
 	}
+	sliceMaxDur := time.Duration(h.deps.SliceMaxSeconds) * time.Second
+	if sliceMaxDur <= 0 {
+		sliceMaxDur = 120 * time.Second
+	}
+	sliceDeadline := time.Now().Add(sliceMaxDur)
 	var iter connectors.CrawlIterator
 	if usedRecipe {
-		exec := recipe.NewExecutor(rec, recipe.NewHTTPFetcher(h.deps.PageFetcher))
+		exec := recipe.NewExecutor(rec, recipe.NewHTTPFetcher(h.deps.PageFetcher),
+			recipe.WithHostLimiter(h.deps.HostLimiter), recipe.WithDeadline(sliceDeadline))
 		if len(resumeCursor) > 0 {
 			ri, e := recipeconn.NewConnectorIteratorResume(exec, *src, resumeCursor)
 			if e != nil {
@@ -477,11 +502,6 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	if sliceMaxPages <= 0 {
 		sliceMaxPages = 50
 	}
-	sliceMaxDur := time.Duration(h.deps.SliceMaxSeconds) * time.Second
-	if sliceMaxDur <= 0 {
-		sliceMaxDur = 120 * time.Second
-	}
-	sliceDeadline := time.Now().Add(sliceMaxDur)
 
 	// advance records one processed page: persist the run's cursor + renew the
 	// lease (so the watchdog never reclaims a live slice), then report whether
@@ -491,6 +511,9 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	advance := func() bool {
 		if cpi, ok := iter.(connectors.CheckpointableIterator); ok {
 			if cp := cpi.Checkpoint(); cp != nil {
+				// Progress means the cursor moved; re-reading the same
+				// position (a page cut short and repeated) is not.
+				moved := !sameCursor(runCursor, cp.Cursor)
 				runCursor, runPageIdx, runLastURL = cp.Cursor, cp.PageIdx, cp.LastURL
 				if run != nil && h.deps.RunRepo != nil {
 					if err := h.deps.RunRepo.Progress(ctx, run.ID, sliceOwner, cp.Cursor, cp.PageIdx, cp.LastURL, leaseTTL); err != nil {
@@ -499,7 +522,7 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 							return true
 						}
 						util.Log(ctx).WithError(err).Warn("crawl.request: run progress persist failed")
-					} else {
+					} else if moved {
 						progressed = true
 					}
 				}
@@ -666,6 +689,13 @@ pages:
 			}
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
+			if complete, reason := connectors.Completeness(iter); !complete {
+				// The run reached its end without observing the whole
+				// board (a page cap, a skipped page, tenant or detail, or
+				// a connector that cannot tell).
+				log.WithField("run_id", run.ID).WithField("truncated", reason).
+					Info("crawl.request: run completed without a full pass of the board")
+			}
 			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete failed")
 			} else if h.deps.IngestQueue != nil {
