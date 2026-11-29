@@ -1,0 +1,41 @@
+[
+  {
+    "page": "home",
+    "performance": 99,
+    "accessibility": 100,
+    "bestPractices": 100,
+    "seo": 100,
+    "fcpMs": 1514,
+    "lcpMs": 1814,
+    "cls": 0,
+    "tbtMs": 0,
+    "jsKb": 142,
+    "totalKb": 197
+  },
+  {
+    "page": "jobs",
+    "performance": 97,
+    "accessibility": 100,
+    "bestPractices": 100,
+    "seo": 100,
+    "fcpMs": 1963,
+    "lcpMs": 2113,
+    "cls": 0,
+    "tbtMs": 0,
+    "jsKb": 127,
+    "totalKb": 178
+  },
+  {
+    "page": "job-detail",
+    "performance": 95,
+    "accessibility": 100,
+    "bestPractices": 100,
+    "seo": 69,
+    "fcpMs": 1813,
+    "lcpMs": 2745,
+    "cls": 0,
+    "tbtMs": 0,
+    "jsKb": 141,
+    "totalKb": 194
+  }
+]
