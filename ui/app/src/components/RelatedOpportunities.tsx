@@ -21,7 +21,7 @@ export function RelatedOpportunities({
 }) {
   const q = useQuery({
     queryKey: ['related', snap.slug, limit],
-    queryFn: () => fetchRelated(snap.slug, limit),
+    queryFn: ({ signal }) => fetchRelated(snap.slug, limit, signal),
     staleTime: 5 * 60_000,
     enabled: !!snap.slug,
   });

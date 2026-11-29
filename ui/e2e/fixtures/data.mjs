@@ -91,6 +91,8 @@ export const GONE_SLUG = 'removed-role-at-old-co-11111111';
 export const BOOM_SLUG = 'boom-api-error-22222222';
 /** A job whose scraped description carries XSS payloads. */
 export const XSS_SLUG = 'xss-description-at-evil-co-33333333';
+/** A listing whose API record has a mistyped field (title is an object). */
+export const MALFORMED_SLUG = 'malformed-record-at-acme-44444444';
 const XSS_DESCRIPTION =
   '<p>Real text &amp; more.</p><xmp><script>alert(1)</script></xmp><img src=x onerror=alert(2)><a href="javascript:alert(3)">x</a><noscript><p title="</noscript><img src=x onerror=alert(4)>"></noscript><script>alert(5)</script>';
 
@@ -132,6 +134,9 @@ export function opportunity(slug) {
         ...(slug.startsWith('data-analyst') ? { salary_period: 'month' } : {}),
       },
     };
+  }
+  if (slug === MALFORMED_SLUG) {
+    return { ...opportunity(JOBS[0].slug), slug, id: 'canon-bad', title: { en: 'Not a string' }, posted_at: 12345 };
   }
   if (slug === XSS_SLUG) {
     return { ...opportunity(JOBS[0].slug), slug, id: 'canon-xss', title: 'Evil </title><script>alert(6)</script> Role', description: XSS_DESCRIPTION, apply_url: 'javascript:alert(7)' };

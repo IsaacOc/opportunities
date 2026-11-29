@@ -19,6 +19,7 @@ import {
   writeState,
   type FilterKey,
   type ListingState,
+  hiddenParams,
   categorySlugFromPath,
 } from './listingState';
 
@@ -172,6 +173,13 @@ export function ListingBrowser({
       : update({ page: 1 }, { push: true, scroll: true });
   const hrefFor = (page: number, cursor: string) =>
     pathname + writeState({ ...state, page, cursor }, fixedStable);
+  // Real links for every filter change, so filters work without JavaScript.
+  const filterHref = (key: FilterKey, value: string | undefined) =>
+    pathname +
+    writeState(
+      { ...state, filters: { ...state.filters, [key]: value }, page: 1, cursor: '' },
+      fixedStable
+    );
   const refreshing = query.isFetching && !!query.data;
 
   const statusText = firstLoad
@@ -184,7 +192,7 @@ export function ListingBrowser({
     <div className="grid gap-8 lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-12">
       <aside className="hidden lg:block" aria-label="Filters">
         <div className="sticky top-24">
-          <FilterGroups groups={groups} state={state} onChange={setFilter} />
+          <FilterGroups groups={groups} state={state} onChange={setFilter} hrefFor={filterHref} />
           {filterCount > 0 && (
             <button type="button" onClick={clearFilters} className="link mt-6 text-sm">
               Clear all filters
@@ -200,6 +208,15 @@ export function ListingBrowser({
             q={state.q || typed?.q || ''}
             l={state.l || typed?.l || ''}
             label={meta.label.toLowerCase()}
+            action={pathname}
+            hidden={hiddenParams(
+              // A new query picks its own default sort; keep only a chosen one.
+              state.sort === 'relevance' || state.sort === 'recent'
+                ? { ...state, sort: 'recent', q: '' }
+                : { ...state, q: '' },
+              fixedStable,
+              ['q', 'l']
+            )}
             onSubmit={(q, l) =>
               update({ q, l, page: 1, sort: q ? 'relevance' : 'recent' }, { push: true })
             }
@@ -229,12 +246,14 @@ export function ListingBrowser({
             </button>
             {FILTER_KEYS.filter((k) => state.filters[k] && fixedStable[k] === undefined).map(
               (k) => (
-                <button
+                <a
                   key={k}
-                  type="button"
+                  href={filterHref(k, undefined)}
                   className="chip"
-                  aria-pressed="true"
-                  onClick={() => setFilter(k, undefined)}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setFilter(k, undefined);
+                  }}
                   aria-label={`Remove filter: ${GROUPS.find((g) => g.key === k)!.option(state.filters[k]!)}`}
                 >
                   {GROUPS.find((g) => g.key === k)!.option(state.filters[k]!)}
@@ -249,12 +268,14 @@ export function ListingBrowser({
                   >
                     <path d="M6 6l12 12M18 6 6 18" />
                   </svg>
-                </button>
+                </a>
               )
             )}
             <SortSelect
               value={state.sort}
               hasQuery={!!state.q}
+              action={pathname}
+              hidden={hiddenParams(state, fixedStable, ['sort'])}
               onChange={(sort) => update({ sort, page: 1 })}
             />
           </div>
@@ -356,7 +377,7 @@ export function ListingBrowser({
           </div>
         }
       >
-        <FilterGroups groups={groups} state={state} onChange={setFilter} />
+        <FilterGroups groups={groups} state={state} onChange={setFilter} hrefFor={filterHref} />
       </Sheet>
     </div>
   );
@@ -418,10 +439,13 @@ function FilterGroups({
   groups,
   state,
   onChange,
+  hrefFor,
 }: {
   groups: Group[];
   state: ListingState;
   onChange: (key: FilterKey, value: string | undefined) => void;
+  /** The URL of the list with this filter set (or cleared): works without JS. */
+  hrefFor: (key: FilterKey, value: string | undefined) => string;
 }) {
   if (!groups.length)
     return <p className="text-sm text-secondary">No filters for these results.</p>;
@@ -434,12 +458,15 @@ function FilterGroups({
             {g.options.slice(0, 12).map((o) => {
               const on = state.filters[g.key] === o.value;
               return (
-                <button
+                <a
                   key={o.value}
-                  type="button"
+                  href={hrefFor(g.key, on ? undefined : o.value)}
                   className="chip"
-                  aria-pressed={on}
-                  onClick={() => onChange(g.key, on ? undefined : o.value)}
+                  aria-current={on ? 'true' : undefined}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onChange(g.key, on ? undefined : o.value);
+                  }}
                 >
                   {on && (
                     <svg
@@ -461,7 +488,8 @@ function FilterGroups({
                       {o.count.toLocaleString()}
                     </span>
                   )}
-                </button>
+                  {on && <span className="sr-only"> (selected)</span>}
+                </a>
               );
             })}
           </div>
@@ -474,10 +502,15 @@ function FilterGroups({
 function SortSelect({
   value,
   hasQuery,
+  action,
+  hidden,
   onChange,
 }: {
   value: ListingState['sort'];
   hasQuery: boolean;
+  /** GET target and the other params, so sorting works without JavaScript. */
+  action: string;
+  hidden: [string, string][];
   onChange: (v: ListingState['sort']) => void;
 }) {
   const id = useId();
@@ -485,12 +518,21 @@ function SortSelect({
     ? ['relevance', 'recent', 'closing_soon']
     : ['recent', 'closing_soon'];
   return (
-    <div className="ml-auto flex items-center gap-2">
+    <form
+      method="get"
+      action={action}
+      className="ml-auto flex items-center gap-2"
+      onSubmit={(e) => e.preventDefault()}
+    >
+      {hidden.map(([k, v]) => (
+        <input key={k} type="hidden" name={k} value={v} />
+      ))}
       <label htmlFor={id} className="text-sm text-secondary">
         Sort
       </label>
       <select
         id={id}
+        name="sort"
         value={options.includes(value) ? value : options[0]}
         onChange={(e) => onChange(e.target.value as ListingState['sort'])}
         className="min-h-[40px] rounded-full border-[1.5px] border-muted bg-surface py-1.5 pl-3 pr-8 text-sm font-semibold text-main"
@@ -501,7 +543,12 @@ function SortSelect({
           </option>
         ))}
       </select>
-    </div>
+      <noscript>
+        <button type="submit" className="btn-secondary btn-sm">
+          Apply
+        </button>
+      </noscript>
+    </form>
   );
 }
 
@@ -509,11 +556,16 @@ export function SearchBar({
   q,
   l,
   label,
+  action,
+  hidden = [],
   onSubmit,
 }: {
   q: string;
   l: string;
   label: string;
+  /** GET target and the params to keep (filters, a chosen sort) without JavaScript. */
+  action?: string;
+  hidden?: [string, string][];
   onSubmit: (q: string, l: string) => void;
 }) {
   const [what, setWhat] = useState(q);
@@ -525,7 +577,17 @@ export function SearchBar({
     onSubmit(what.trim(), where.trim());
   };
   return (
-    <form role="search" aria-label={`Search ${label}`} onSubmit={submit} className="search-bar">
+    <form
+      role="search"
+      aria-label={`Search ${label}`}
+      method="get"
+      action={action}
+      onSubmit={submit}
+      className="search-bar"
+    >
+      {hidden.map(([k, v]) => (
+        <input key={k} type="hidden" name={k} value={v} />
+      ))}
       <div className="search-field">
         <label htmlFor={whatId}>What</label>
         <input

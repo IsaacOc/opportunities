@@ -126,3 +126,61 @@ test('a slug no category can have is a 404', async ({ request }) => {
     expect(res.headers()['x-robots-tag']).toBe('noindex');
   }
 });
+
+test('without JavaScript, the home and 404 search forms land on server-rendered results', async ({ browser }) => {
+  const ctx = await browser.newContext({ javaScriptEnabled: false });
+  const page = await ctx.newPage();
+  for (const start of ['/?force=1', '/no-such-page/']) {
+    await page.goto(start);
+    const form = page.getByRole('search').filter({ has: page.locator('input[name="q"]') }).first();
+    await form.locator('input[name="q"]').fill('nurse');
+    await form.locator('input[name="q"]').press('Enter');
+    await page.waitForURL(/\/search\/\?q=nurse/);
+    await expect(page.getByTestId('job-row-title').first()).toHaveText('Registered Nurse');
+  }
+  await ctx.close();
+});
+
+test('without JavaScript, filters, sort and search are plain links and forms that keep each other', async ({ browser }) => {
+  const ctx = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  await page.goto('/jobs/');
+  // A filter is a link.
+  await page.getByRole('complementary', { name: 'Filters' }).getByRole('link', { name: /Nigeria/ }).click();
+  await expect(page).toHaveURL(/[?&]country=NG/);
+  await expect(page.getByTestId('job-row-title').first()).toHaveText('Support Engineer');
+  // Searching keeps the filter.
+  const search = page.getByRole('search').first();
+  await search.locator('input[name="q"]').fill('engineer');
+  await search.locator('input[name="q"]').press('Enter');
+  await expect(page).toHaveURL(/q=engineer/);
+  await expect(page).toHaveURL(/country=NG/);
+  // Sorting keeps both.
+  await page.getByLabel('Sort').selectOption('closing_soon');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page).toHaveURL(/sort=closing_soon/);
+  await expect(page).toHaveURL(/q=engineer/);
+  await expect(page).toHaveURL(/country=NG/);
+  await ctx.close();
+});
+
+test('category URLs: lowercase only, their own canonical, and no soft 404s', async ({ request }) => {
+  // Mixed case redirects to the one lowercase URL, keeping the query.
+  const mixed = await request.get('/categories/Media_Production/?kind=scholarship', { maxRedirects: 0 });
+  expect(mixed.status()).toBe(301);
+  expect(mixed.headers()['location']).toMatch(/\/categories\/media_production\/\?kind=scholarship$/);
+
+  // A slug with no listings is a real 404 (noindex), still a useful page.
+  const empty = await request.get('/categories/media_production/', { maxRedirects: 0 });
+  expect(empty.status()).toBe(404);
+  expect(empty.headers()['x-robots-tag']).toBe('noindex');
+  const html = await empty.text();
+  expect(html).toMatch(/<link rel="?canonical"? href="?https:\/\/stawicv\.com\/categories\/media_production\/"?>/);
+  expect(html).not.toMatch(/canonical"? href="?https:\/\/stawicv\.com\/category\//);
+  expect(html).toMatch(/Media Production jobs/);
+
+  // A curated category page keeps its own page and canonical, even when empty.
+  const curated = await request.get('/categories/programming/', { maxRedirects: 0 });
+  expect(curated.status()).toBe(200);
+  expect(await curated.text()).toMatch(/canonical"? href="?https:\/\/stawicv\.com\/categories\/programming\/"?/);
+});

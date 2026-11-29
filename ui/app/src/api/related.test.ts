@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchRelated, splitRelated } from './related';
+import { decodeEntities, fetchRelated, splitRelated } from './related';
 
 // fetch is the browser boundary to the discovery API; stub it to see the URL.
 afterEach(() => vi.unstubAllGlobals());
@@ -66,5 +66,40 @@ describe('splitRelated', () => {
       sameCompany: [],
     });
     expect(splitRelated(null, 'me')).toEqual({ similar: [], sameCompany: [] });
+  });
+});
+
+describe('related rails', () => {
+  it('decode HTML entities in titles and names', () => {
+    expect(decodeEntities('AT&amp;T &#38; Sons &#x27;Ltd&#x27; &lt;b&gt; &bogus;')).toBe(
+      "AT&T & Sons 'Ltd' <b> &bogus;"
+    );
+    const out = splitRelated(
+      {
+        source_slug: 'me',
+        similar: [{ slug: 'a', title: 'Q&amp;A Lead', company: 'AT&amp;T' } as never],
+      },
+      'me'
+    );
+    expect(out.similar[0]).toMatchObject({ title: 'Q&A Lead', company: 'AT&T' });
+  });
+
+  it('give up after the timeout instead of hanging', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_u: string, init: RequestInit) =>
+          new Promise((_, reject) =>
+            init.signal?.addEventListener('abort', () =>
+              reject(new DOMException('timed out', 'TimeoutError'))
+            )
+          )
+      )
+    );
+    const p = fetchRelated('slow');
+    await vi.advanceTimersByTimeAsync(6100);
+    await expect(p).resolves.toEqual({ similar: [], sameCompany: [] });
+    vi.useRealTimers();
   });
 });

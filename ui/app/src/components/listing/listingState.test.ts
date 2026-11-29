@@ -40,3 +40,16 @@ describe('listing URL state', () => {
     expect(activeFilterCount(s, fixed)).toBe(1);
   });
 });
+
+describe('hiddenParams', () => {
+  it('keeps filters and a chosen sort, never the page position or omitted keys', async () => {
+    const { hiddenParams, readState } = await import('./listingState');
+    const s = readState('?q=nurse&country=ke&sort=closing_soon&cursor=c&page=3');
+    expect(hiddenParams(s, {}, ['q', 'l'])).toEqual([
+      ['country', 'KE'],
+      ['sort', 'closing_soon'],
+    ]);
+    // A fixed filter (country page) is in the path, not the form.
+    expect(hiddenParams(s, { country: 'KE' }, ['sort'])).toEqual([['q', 'nurse']]);
+  });
+});

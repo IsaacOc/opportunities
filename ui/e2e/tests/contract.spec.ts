@@ -8,7 +8,7 @@ import { request as httpsRequest } from 'node:https';
 import { type APIRequestContext } from '@playwright/test';
 import { expect, test } from '../support/test';
 // @ts-ignore -- plain ESM fixture module
-import { BOOM_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MISSING_SLUG, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
+import { BOOM_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MALFORMED_SLUG, MISSING_SLUG, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
 
 const LIVE = !!process.env.CONTRACT_LIVE;
 const SITE = 'https://stawicv.com';
@@ -217,6 +217,13 @@ test.describe('fixture-only status cases', () => {
     expect(res.status()).toBe(503);
     expect(res.headers()['retry-after']).toBeTruthy();
     expect(res.headers()['cache-control']).toContain('no-store');
+    expect(html).toMatch(/id="?mount-job-detail"?/);
+  });
+
+  test('a malformed API record is 503 with the client shell, never a 500', async ({ request }) => {
+    test.skip(LIVE, 'fixture record');
+    const { res, html } = await get(request, `/jobs/${MALFORMED_SLUG}/`);
+    expect(res.status()).toBe(503);
     expect(html).toMatch(/id="?mount-job-detail"?/);
   });
 

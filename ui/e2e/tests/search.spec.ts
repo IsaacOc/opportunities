@@ -1,5 +1,5 @@
 import { expect, test } from '../support/test';
-import { mockBackends } from '../support/mock';
+import { islandReady, mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
 import { FIXTURE_PAGE, LONG_TITLE } from '../fixtures/data.mjs';
 
@@ -19,12 +19,13 @@ test.describe('search and lists', () => {
     expect(hrefs.every((h) => h?.startsWith('/jobs/'))).toBe(true);
   });
 
-  test('?q= is sent to /api/search and only matching rows show', async ({ page }) => {
+  test('?q= is server-rendered with only matching rows; the island needs no first request', async ({ page }) => {
     const calls = await mockBackends(page);
     await page.goto('/search/?q=nurse');
     await expect(page.getByTestId('job-row-title')).toHaveText(['Registered Nurse']);
     await expect(status(page)).toHaveText('1 job for “nurse”');
-    expect(calls.some((c) => c.startsWith('/opportunities/api/search?') && c.includes('q=nurse') && c.includes('kind=job'))).toBe(true);
+    await islandReady(page, 'mount-listing');
+    expect(calls.filter((c) => c.startsWith('/opportunities/api/search?'))).toEqual([]);
   });
 
   test('the search form updates the URL and the results', async ({ page }) => {
@@ -76,11 +77,11 @@ test.describe('search and lists', () => {
     await mockBackends(page);
     await page.goto('/jobs/');
     const filters = page.getByRole('complementary', { name: 'Filters' });
-    await filters.getByRole('button', { name: /^Part-time/ }).click();
+    await filters.getByRole('link', { name: /^Part-time/ }).click();
     await expect(page.getByTestId('job-row-title')).toHaveText(['Registered Nurse']);
     expect(new URL(page.url()).searchParams.get('employment_type')).toBe('part_time');
-    await expect(filters.getByRole('button', { name: /^Part-time/ })).toHaveAttribute('aria-pressed', 'true');
-    await page.getByRole('button', { name: 'Remove filter: Part-time' }).click();
+    await expect(filters.getByRole('link', { name: /^Part-time/ })).toHaveAttribute('aria-current', 'true');
+    await page.getByRole('link', { name: 'Remove filter: Part-time' }).click();
     await expect(status(page)).toHaveText('5 jobs');
   });
 });
@@ -120,10 +121,10 @@ test.describe('phone layout', () => {
     await page.getByRole('button', { name: 'Filters' }).click();
     const sheet = page.getByRole('dialog', { name: 'Filters' });
     await expect(sheet).toBeVisible();
-    await sheet.getByRole('button', { name: /^Uganda/ }).click();
+    await sheet.getByRole('link', { name: /^Uganda/ }).click();
     await expect(sheet.getByRole('button', { name: 'Show 1 job' })).toBeVisible();
     // Choosing a filter keeps focus on it (the trap must not jump back to Close).
-    await expect(sheet.getByRole('button', { name: /^Uganda/ })).toBeFocused();
+    await expect(sheet.getByRole('link', { name: /^Uganda/ })).toBeFocused();
     await sheet.getByRole('button', { name: 'Show 1 job' }).click();
     await expect(sheet).toBeHidden();
     await expect(page.getByTestId('job-row-title')).toHaveText(['Registered Nurse']);

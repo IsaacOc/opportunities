@@ -124,3 +124,17 @@ export function categorySlugFromPath(pathname: string): string | null | undefine
   }
   return /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(slug) ? slug.toLowerCase() : null;
 }
+
+/**
+ * The state as hidden form fields (name, value), leaving out `omit` and the
+ * page position: a plain GET form (search, sort) then keeps the filters and
+ * sort it does not edit, with or without JavaScript.
+ */
+export function hiddenParams(
+  s: ListingState,
+  fixed: Partial<Record<FilterKey, string>> = {},
+  omit: string[] = []
+): [string, string][] {
+  const p = new URLSearchParams(writeState({ ...s, cursor: '', page: 1 }, fixed));
+  return [...p.entries()].filter(([k]) => !omit.includes(k));
+}

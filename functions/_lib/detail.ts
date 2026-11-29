@@ -116,26 +116,36 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
     return redirect(`/${route.prefix}/${encodeURIComponent(snap.slug)}/`, 301);
   }
 
-  const now = Date.now();
-  const site = siteUrl(env);
-  const canonical = `${site}/${route.prefix}/${encodeURIComponent(snap.slug)}/`;
-  const expired = isExpired(snap, now);
-  const description = await sanitizeDescription(snap.description_html ?? snap.description);
-  const meta = buildMeta(snap, canonical);
-  const posting =
-    expired || route.kind !== 'job'
-      ? null
-      : buildJobPosting(snap, { url: canonical, descriptionHtml: description, now, siteUrl: site });
-  const crumbs = buildBreadcrumbs(site, cleanTitle(snap), canonical, route.kind);
-  // The client renders the sanitised description too.
-  const embedded = { ...snap, description, description_html: undefined };
-  const article = renderArticle(snap, description, now);
+  // A malformed field from the API (wrong type, odd date) must not 500 the
+  // page: serve the shell, which renders client-side, with a 503 for crawlers.
+  let head: string;
+  let article: string;
+  let expired: boolean;
+  try {
+    const now = Date.now();
+    const site = siteUrl(env);
+    const canonical = `${site}/${route.prefix}/${encodeURIComponent(snap.slug)}/`;
+    expired = isExpired(snap, now);
+    const description = await sanitizeDescription(snap.description_html || snap.description);
+    const meta = buildMeta(snap, canonical);
+    const posting =
+      expired || route.kind !== 'job'
+        ? null
+        : buildJobPosting(snap, { url: canonical, descriptionHtml: description, now, siteUrl: site });
+    const crumbs = buildBreadcrumbs(site, cleanTitle(snap), canonical, route.kind);
+    // The client renders the sanitised description too.
+    const embedded = { ...snap, description, description_html: undefined };
+    article = renderArticle(snap, description, now);
 
-  const head =
-    headTags(meta, { noindex: expired }) +
-    (posting ? `<script type="application/ld+json">${jsonForScript(posting)}</script>` : '') +
-    `<script type="application/ld+json">${jsonForScript(crumbs)}</script>` +
-    `<script type="application/json" id="opportunity-snapshot">${jsonForScript(embedded)}</script>`;
+    head =
+      headTags(meta, { noindex: expired }) +
+      (posting ? `<script type="application/ld+json">${jsonForScript(posting)}</script>` : '') +
+      `<script type="application/ld+json">${jsonForScript(crumbs)}</script>` +
+      `<script type="application/json" id="opportunity-snapshot">${jsonForScript(embedded)}</script>`;
+  } catch (err) {
+    console.error('detail: could not render the job page', snap.slug, err);
+    return unavailable(ctx, url, pageKind);
+  }
 
   if (!shellText) return unavailable(ctx, url, pageKind);
 
