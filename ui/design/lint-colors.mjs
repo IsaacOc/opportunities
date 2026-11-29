@@ -15,7 +15,7 @@ import { join, relative, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const UI = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ROOTS = ['app/src', 'admin/src', 'ats/src', 'layouts', 'assets/css', 'content'];
+const ROOTS = ['app/src', 'admin/src', 'ats/src', 'layouts', 'assets/css', 'content', '../functions'];
 // Files with their own fixed palette by design: the printable CV templates
 // are standalone documents, not site UI.
 const EXEMPT = ['app/src/utils/cvExport.ts'];

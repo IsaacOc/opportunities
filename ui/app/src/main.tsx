@@ -37,8 +37,6 @@ const islands: Island[] = [
   { id: 'mount-onboarding', component: () => import('@/pages/Onboarding') },
   { id: 'mount-auth-callback', component: () => import('@/components/AuthCallback') },
   { id: 'mount-login', component: () => import('@/components/LoginRedirect') },
-  { id: 'mount-scroll-top', component: () => import('@/components/common/ScrollToTop') },
-  { id: 'mount-skip-to-content', component: () => import('@/components/common/SkipToContent') },
 ];
 
 /** Marks the mount once React has committed (server-rendered markup looks
