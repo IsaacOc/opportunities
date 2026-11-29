@@ -6,7 +6,8 @@
 # Order matters — first match wins. Literal section roots must come before
 # their splat siblings, otherwise the splat swallows the listing page.
 #
-# Every listing type (data/kinds.json) has a list page and a detail shell.
+# Every listing type has a list page (/<type>/) and detail URLs
+# (/<type>/<slug>/) served by a shared detail shell.
 
 /jobs/             /jobs/             200
 /jobs/*            /job/              200
@@ -37,15 +38,21 @@
 /admin             /admin/            301
 /admin/*           /admin/            200
 
-# Other listing types: same list template (a real Hugo page at the root),
-# details served by their shell page. Literal roots before splats.
-/scholarships/     /scholarships/     200
-/scholarships/*    /scholarship/      200
-/tenders/          /tenders/          200
-/tenders/*         /tender/           200
-/deals/            /deals/            200
-/deals/*           /deal/             200
-/funding/          /funding/          200
-/funding/*         /funding-detail/   200
-
-# Category pages are real Hugo pages (content/categories/*.md); no rewrite.
+# Category pages. Pages applies _redirects before static files, so each
+# curated category page (content/categories/*.md) needs its own literal rule
+# ahead of the splat; any other slug gets the category shell (CategoryPage
+# reads the slug from the URL). Keep in sync with content/categories/.
+/categories/       /categories/       200
+/categories/customer-support/       /categories/customer-support/       200
+/categories/data/                   /categories/data/                   200
+/categories/design/                 /categories/design/                 200
+/categories/devops/                 /categories/devops/                 200
+/categories/education/              /categories/education/              200
+/categories/healthcare/             /categories/healthcare/             200
+/categories/management/             /categories/management/             200
+/categories/marketing/              /categories/marketing/              200
+/categories/other/                  /categories/other/                  200
+/categories/product/                /categories/product/                200
+/categories/programming/            /categories/programming/            200
+/categories/sales/                  /categories/sales/                  200
+/categories/*      /category/         200

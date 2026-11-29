@@ -29,14 +29,16 @@
   </nav>
   {{ end }}
   <header class="max-w-3xl">
-    <h1 class="text-4xl sm:text-5xl">{{ with .titleLight }}<span class="tone-light">{{ . }}</span> {{ end }}{{ .title }}</h1>
+    <h1 class="text-4xl sm:text-5xl" data-listing-title>{{ with .titleLight }}<span class="tone-light">{{ . }}</span> {{ end }}{{ .title }}</h1>
     {{ with .lead }}<p class="lead mt-3">{{ . }}</p>{{ end }}
   </header>
 
   <div id="mount-listing" class="mt-8"
        data-kind="{{ $kind }}"
        {{ with .country }}data-country="{{ . }}"{{ end }}
-       {{ with .category }}data-category="{{ . }}"{{ end }}>
+       {{ with .category }}data-category="{{ . }}"{{ end }}
+       {{ if .categoryFromPath }}data-category-from-path="1" data-kind-from-query="1"{{ end }}
+       {{ if .kindFromQuery }}data-kind-from-query="1"{{ end }}>
     {{/* Pre-hydration copy of the island's first render: same boxes, so nothing moves. */}}
     <div class="grid gap-8 lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-12">
       <aside class="hidden lg:block" aria-hidden="true">

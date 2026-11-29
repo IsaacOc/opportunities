@@ -54,8 +54,6 @@ export interface SearchResponse {
 }
 
 export interface SearchParams {
-  /** Listing type: job, scholarship, tender, deal, funding. */
-  kind?: string;
   /** Job title, keywords, or company (Indeed-style "what"). */
   q?: string;
   /** City, country, or remote (Indeed-style "where"); folded into full-text search. */

@@ -18,7 +18,7 @@ import { useToast } from '@/hooks/useToast';
 import { Sheet } from '@/components/ui/Sheet';
 import { ErrorState } from '@/components/ui/States';
 import { kindMeta, type KindMeta } from '@design/kinds';
-import { BRAND } from '@design/brand';
+import { BRAND, FREE_TIER } from '@design/brand';
 import { daysUntil, resolveDeadlineIso } from '@/utils/deadline';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { StringKey } from '@/i18n/strings';
@@ -46,7 +46,6 @@ import { OpportunitySideChat } from '@/components/OpportunitySideChat';
 import { RelatedOpportunities } from '@/components/RelatedOpportunities';
 import { JobFitPanel } from '@/components/JobFitPanel';
 import { useAuth } from '@/providers/AuthProvider';
-import { listHref, routeForPrefix } from '@/utils/opportunityHref';
 
 const ScholarshipBody = lazy(() => import('@/components/bodies/ScholarshipBody'));
 const TenderBody = lazy(() => import('@/components/bodies/TenderBody'));
@@ -592,8 +591,16 @@ function SaveButton({ snap, compact = false }: { snap: OpportunitySnapshot; comp
       else await starOpportunity(snap.id);
       setSaved(!saved);
       toast(saved ? 'Removed from saved' : 'Saved. Find it under Saved.', 'success');
-    } catch {
-      toast('Could not save just now. Try again.', 'error');
+    } catch (err) {
+      // 402 saved_jobs_limit: the free plan's cap (ui/data/free_tier.json).
+      if (err instanceof Error && /^API 402\b/.test(err.message)) {
+        toast(
+          `You've saved ${FREE_TIER.savedJobsLimit} jobs, the free plan's limit. Remove one in Saved, or see plans to save more.`,
+          'info'
+        );
+      } else {
+        toast('Could not save just now. Try again.', 'error');
+      }
     } finally {
       setBusy(false);
     }

@@ -17,7 +17,10 @@ export interface ListingState {
   l: string;
   filters: Partial<Record<FilterKey, string>>;
   sort: NonNullable<SearchParams['sort']>;
+  /** Page number shown to people (the API pages by cursor, not offset). */
   page: number;
+  /** Opaque keyset cursor for this page from the API; '' is the first page. */
+  cursor: string;
 }
 
 const SORTS = new Set(['relevance', 'recent', 'closing_soon', 'quality', 'salary_high']);
@@ -35,13 +38,17 @@ export function readState(
   const q = p.get('q')?.trim() ?? '';
   const rawSort = p.get('sort') ?? '';
   const sort = (SORTS.has(rawSort) ? rawSort : q ? 'relevance' : 'recent') as ListingState['sort'];
-  const n = Number.parseInt(p.get('page') ?? '1', 10);
+  // A page past the first is only addressable with the cursor the API gave
+  // for it; a bare ?page=N (no cursor) means the first page.
+  const cursor = p.get('cursor')?.trim() ?? '';
+  const n = Number.parseInt(p.get('page') ?? '', 10);
   return {
     q,
     l: p.get('l')?.trim() ?? '',
     filters,
     sort,
-    page: Number.isFinite(n) && n > 0 ? n : 1,
+    cursor,
+    page: cursor ? (Number.isFinite(n) && n >= 2 ? n : 2) : 1,
   };
 }
 
@@ -59,7 +66,10 @@ export function writeState(
   }
   const defaultSort = s.q ? 'relevance' : 'recent';
   if (s.sort !== defaultSort) p.set('sort', s.sort);
-  if (s.page > 1) p.set('page', String(s.page));
+  if (s.cursor) {
+    p.set('cursor', s.cursor);
+    p.set('page', String(s.page));
+  }
   const qs = p.toString();
   return qs ? `?${qs}` : '';
 }

@@ -3,12 +3,15 @@ import { activeFilterCount, readState, writeState } from './listingState';
 
 describe('listing URL state', () => {
   it('reads query, filters, sort and page', () => {
-    const s = readState('?q=nurse&country=ug&employment_type=full_time&page=3&sort=recent');
+    const s = readState(
+      '?q=nurse&country=ug&employment_type=full_time&cursor=abc&page=3&sort=recent'
+    );
     expect(s).toEqual({
       q: 'nurse',
       l: '',
       filters: { country: 'UG', employment_type: 'full_time' },
       sort: 'recent',
+      cursor: 'abc',
       page: 3,
     });
   });
@@ -17,12 +20,15 @@ describe('listing URL state', () => {
     expect(readState('?q=x').sort).toBe('relevance');
     expect(readState('').sort).toBe('recent');
     expect(readState('?page=-2&sort=drop%20table').page).toBe(1);
+    // No cursor: page numbers alone cannot address a keyset page.
+    expect(readState('?page=7').page).toBe(1);
+    expect(readState('?cursor=x').page).toBe(2);
     expect(readState('?sort=drop').sort).toBe('recent');
   });
 
   it('round-trips and omits defaults', () => {
-    const s = readState('?q=data+analyst&country=KE&page=2');
-    expect(writeState(s)).toBe('?q=data+analyst&country=KE&page=2');
+    const s = readState('?q=data+analyst&country=KE&cursor=k2&page=2');
+    expect(writeState(s)).toBe('?q=data+analyst&country=KE&cursor=k2&page=2');
     expect(writeState(readState(''))).toBe('');
   });
 

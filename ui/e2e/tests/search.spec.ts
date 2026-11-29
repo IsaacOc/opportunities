@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
-import { LONG_TITLE } from '../fixtures/data.mjs';
+import { FIXTURE_PAGE, LONG_TITLE } from '../fixtures/data.mjs';
 
 const status = (page: import('@playwright/test').Page) => page.getByTestId('listing-status');
 
@@ -14,7 +14,8 @@ test.describe('search and lists', () => {
     const hrefs = await page.locator('[data-testid="listing-results"] a').evaluateAll((as) =>
       as.map((a) => a.getAttribute('href'))
     );
-    expect(hrefs).toHaveLength(5);
+    // One page of the fixture's page size.
+    expect(hrefs).toHaveLength(FIXTURE_PAGE);
     expect(hrefs.every((h) => h?.startsWith('/jobs/'))).toBe(true);
   });
 
@@ -35,7 +36,7 @@ test.describe('search and lists', () => {
     expect(new URL(page.url()).searchParams.get('q')).toBe('data analyst');
     // Back returns to the unfiltered list.
     await page.goBack();
-    await expect(page.getByTestId('job-row-title')).toHaveCount(5);
+    await expect(status(page)).toHaveText('5 jobs');
   });
 
   test('no hits: says so, and the exits work', async ({ page }) => {
@@ -46,7 +47,7 @@ test.describe('search and lists', () => {
     await expect(status(page)).toHaveText('No jobs match “zzqxqzzqx”.');
     await expect(empty.getByRole('link', { name: 'Browse all jobs' })).toHaveAttribute('href', '/jobs/');
     await empty.getByRole('button', { name: 'Clear search and filters' }).click();
-    await expect(page.getByTestId('job-row-title')).toHaveCount(5);
+    await expect(status(page)).toHaveText('5 jobs');
     expect(new URL(page.url()).searchParams.get('q')).toBeNull();
   });
 
@@ -58,13 +59,6 @@ test.describe('search and lists', () => {
     await expect(page.getByTestId('job-row-title')).toHaveText(['Data Analyst']);
     expect(new URL(page.url()).searchParams.get('country')).toBeNull();
     expect(new URL(page.url()).searchParams.get('q')).toBe('analyst');
-  });
-
-  test('a stale ?page= past the end lands on the last page', async ({ page }) => {
-    await mockBackends(page);
-    await page.goto('/jobs/?page=99');
-    await expect(page.getByTestId('job-row-title')).toHaveCount(5);
-    expect(new URL(page.url()).searchParams.get('page')).toBeNull();
   });
 
   test('a country page always filters to its country', async ({ page }) => {
@@ -87,7 +81,7 @@ test.describe('search and lists', () => {
     expect(new URL(page.url()).searchParams.get('employment_type')).toBe('part_time');
     await expect(filters.getByRole('button', { name: /^Part-time/ })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'Remove filter: Part-time' }).click();
-    await expect(page.getByTestId('job-row-title')).toHaveCount(5);
+    await expect(status(page)).toHaveText('5 jobs');
   });
 });
 

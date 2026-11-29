@@ -4,13 +4,13 @@ import { searchJobs } from '@/api/search';
 import { QUERY_KEYS } from '@/constants/queryKeys';
 import type { FacetEntry, Facets, SearchParams } from '@/types/search';
 import { JobRow } from '@/components/JobRow';
-import { ListPagination, pageHref } from '@/components/ui/ListPagination';
+import { ListPagination } from '@/components/ui/ListPagination';
 import { Sheet } from '@/components/ui/Sheet';
 import { EmptyState, ErrorState, SkeletonRows } from '@/components/ui/States';
 import { employmentTypeLabel, enumKey, remoteTypeLabel, seniorityLabel } from '@/utils/labels';
 import { categoryLabel } from '@/utils/format';
 import { countryName } from '@/utils/listing';
-import { kindMeta, type KindMeta } from '@design/kinds';
+import { KINDS, kindMeta, type KindMeta } from '@design/kinds';
 import {
   activeFilterCount,
   FILTER_KEYS,
@@ -20,7 +20,9 @@ import {
   type ListingState,
 } from './listingState';
 
-export const PAGE_SIZE = 20;
+// Matches the request list pages preload in <head> (content front matter
+// preloadAPI), so the first page is fetched once, while the HTML parses.
+export const PAGE_SIZE = 25;
 
 export interface ListingBrowserProps {
   /** Listing type; default job. */
@@ -81,6 +83,7 @@ export function ListingBrowser({
     (next: Partial<ListingState>, opts: { push?: boolean; scroll?: boolean } = {}) => {
       // History is written outside the state updater (updaters may run twice).
       const s = { ...stateRef.current, ...next };
+      if (next.page === 1) s.cursor = '';
       stateRef.current = s;
       const url = window.location.pathname + writeState(s, fixedStable);
       if (opts.push) window.history.pushState({}, '', url);
@@ -113,7 +116,7 @@ export function ListingBrowser({
       ...state.filters,
       sort: state.sort,
       limit: PAGE_SIZE,
-      offset: (state.page - 1) * PAGE_SIZE,
+      cursor: state.cursor || undefined,
     };
   }, [state, meta.kind]);
 
@@ -133,13 +136,34 @@ export function ListingBrowser({
   const filterCount = activeFilterCount(state, fixedStable);
   const firstLoad = query.isLoading && !query.data;
 
-  // A stale ?page= past the end (old bookmark, shrunk results): go to the last page.
+  // Cursors walked this session, by page number, so Previous can step back.
+  const trail = useRef(new Map<number, string>([[1, '']]));
+  if (state.cursor) trail.current.set(state.page, state.cursor);
+
+  // A stale or invalid cursor (old bookmark, expired keyset): first page.
   useEffect(() => {
-    if (!query.data || query.isFetching) return;
-    if (results.length === 0 && state.page > 1 && total > 0) {
-      update({ page: Math.max(1, Math.ceil(total / PAGE_SIZE)) });
-    }
-  }, [query.data, query.isFetching, results.length, state.page, total, update]);
+    if (!state.cursor || query.isFetching) return;
+    if (query.isError || (query.data && results.length === 0)) update({ page: 1 });
+  }, [state.cursor, query.isError, query.isFetching, query.data, results.length, update]);
+
+  // The API may cap the page size below what was asked; count pages by what it used.
+  const pageSize = query.data?.limit || PAGE_SIZE;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const nextCursor = query.data?.cursor_next || '';
+  const prevPage = state.page - 1;
+  const prevCursor = prevPage >= 1 ? trail.current.get(prevPage) : undefined;
+  const goNext = () => {
+    if (!nextCursor) return;
+    trail.current.set(state.page + 1, nextCursor);
+    update({ page: state.page + 1, cursor: nextCursor }, { push: true, scroll: true });
+  };
+  // From a deep link with no history, Previous returns to the first page.
+  const goPrev = () =>
+    prevCursor
+      ? update({ page: prevPage, cursor: prevCursor }, { push: true, scroll: true })
+      : update({ page: 1 }, { push: true, scroll: true });
+  const hrefFor = (page: number, cursor: string) =>
+    window.location.pathname + writeState({ ...state, page, cursor }, fixedStable);
   const refreshing = query.isFetching && !!query.data;
 
   const statusText = firstLoad
@@ -284,10 +308,17 @@ export function ListingBrowser({
             <ListPagination
               className="mt-6 border-t border-muted pt-6"
               page={state.page}
-              pageSize={PAGE_SIZE}
-              total={total}
-              hrefFor={(p) => pageHref(p)}
-              onPageChange={(page) => update({ page }, { push: true, scroll: true })}
+              totalPages={Math.max(totalPages, state.page)}
+              prevHref={
+                state.page > 1
+                  ? prevCursor
+                    ? hrefFor(prevPage, prevCursor)
+                    : hrefFor(1, '')
+                  : undefined
+              }
+              nextHref={nextCursor ? hrefFor(state.page + 1, nextCursor) : undefined}
+              onPrev={goPrev}
+              onNext={goNext}
             />
           )}
         </div>
@@ -572,20 +603,33 @@ function NoResults({
 export default function ListingIsland() {
   const el = typeof document !== 'undefined' ? document.getElementById('mount-listing') : null;
   const d = el?.dataset ?? {};
+  const params = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
+  const queryKind = d.kindFromQuery ? params.get('kind')?.toLowerCase() : undefined;
+  const kind = (queryKind && KINDS.some((k) => k.kind === queryKind) ? queryKind : d.kind) || 'job';
   const fixed: Partial<Record<FilterKey, string>> = {};
   if (d.country) fixed.country = d.country.toUpperCase();
   if (d.category) fixed.category = d.category;
+  // /categories/<slug>/ shell: the category comes from the path.
+  if (d.categoryFromPath && typeof window !== 'undefined') {
+    const m = window.location.pathname.match(/^\/categories\/([^/]+)\/?$/);
+    if (m) fixed.category = decodeURIComponent(m[1]!);
+  }
+  useEffect(() => {
+    // Name the page after its category and type ("Education scholarships").
+    if (!d.categoryFromPath && !queryKind) return;
+    const meta = kindMeta(kind);
+    const label = fixed.category ? categoryLabel(fixed.category) : '';
+    const title = label ? `${label} ${meta.kind === 'job' ? 'jobs' : meta.label}` : meta.label;
+    const h1 = document.querySelector('[data-listing-title]');
+    if (h1) h1.textContent = title;
+    const crumb = document.querySelector('nav[aria-label="Breadcrumb"] [aria-current="page"]');
+    if (crumb && label) crumb.textContent = label;
+    document.title = document.title.replace(/^[^·]+/, `${title} `);
+  }, []);
   // Keep anything typed into the static form while the script was loading.
   const typed = {
     q: el?.querySelector<HTMLInputElement>('input[name="q"]')?.value.trim() ?? '',
     l: el?.querySelector<HTMLInputElement>('input[name="l"]')?.value.trim() ?? '',
   };
-  return (
-    <ListingBrowser
-      kind={d.kind || 'job'}
-      fixed={fixed}
-      showSearch={d.search !== '0'}
-      typed={typed}
-    />
-  );
+  return <ListingBrowser kind={kind} fixed={fixed} showSearch={d.search !== '0'} typed={typed} />;
 }

@@ -1,10 +1,24 @@
 {{ define "main" }}
+{{- if eq .Section "category" -}}
+{{/* Shell for /categories/<any-slug>/ from /api/categories (static/_redirects
+     sends unknown slugs here): the slug and optional ?kind= come from the URL. */}}
+{{ partial "listing-page.html" (dict
+  "page" .
+  "kind" "job"
+  "title" "Category"
+  "lead" "Open listings in this category, newest first."
+  "categoryFromPath" true
+  "crumbs" (slice (dict "href" "/categories/" "label" "Categories") (dict "label" "Category"))
+) }}
+{{- else -}}
 {{ partial "listing-page.html" (dict
   "page" .
   "kind" "job"
   "title" (printf "%s jobs" .Title)
   "lead" .Description
   "category" (.Params.slug | default .File.ContentBaseName)
+  "kindFromQuery" true
   "crumbs" (slice (dict "href" "/jobs/" "label" "Jobs") (dict "href" "/categories/" "label" "Categories") (dict "label" .Title))
 ) }}
+{{- end -}}
 {{ end }}

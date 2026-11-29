@@ -2,69 +2,57 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { ListPagination } from './ListPagination';
 
-const hrefFor = (p: number) => `/jobs/?page=${p}`;
-
-describe('ListPagination', () => {
-  it('renders crawlable links and marks the current page', () => {
+describe('ListPagination (keyset cursors)', () => {
+  it('renders crawlable Previous/Next links and the page count', () => {
     render(
-      <ListPagination page={1} pageSize={25} total={100} onPageChange={vi.fn()} hrefFor={hrefFor} />
+      <ListPagination
+        page={2}
+        totalPages={9}
+        prevHref="/jobs/"
+        nextHref="/jobs/?cursor=c3&page=3"
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+      />
     );
-    expect(screen.getByRole('link', { name: 'Page 1' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: 'Page 3' })).toHaveAttribute('href', '/jobs/?page=3');
+    expect(screen.getByRole('link', { name: 'Previous page' })).toHaveAttribute('href', '/jobs/');
     expect(screen.getByRole('link', { name: 'Next page' })).toHaveAttribute(
       'href',
-      '/jobs/?page=2'
+      '/jobs/?cursor=c3&page=3'
     );
-    // No previous link on page 1.
-    expect(screen.queryByRole('link', { name: 'Previous page' })).toBeNull();
+    expect(screen.getByTestId('page-of')).toHaveTextContent('Page 2 of 9');
   });
 
-  it('handles a plain click in place', () => {
-    const onPageChange = vi.fn();
+  it('handles plain clicks in place and leaves modified clicks to the browser', () => {
+    const onNext = vi.fn();
+    const onPrev = vi.fn();
     render(
       <ListPagination
-        page={3}
-        pageSize={25}
-        total={100}
-        onPageChange={onPageChange}
-        hrefFor={hrefFor}
+        page={2}
+        totalPages={3}
+        prevHref="/a"
+        nextHref="/b"
+        onPrev={onPrev}
+        onNext={onNext}
       />
     );
-    fireEvent.click(screen.getByRole('link', { name: 'Previous page' }));
-    expect(onPageChange).toHaveBeenLastCalledWith(2);
     fireEvent.click(screen.getByRole('link', { name: 'Next page' }));
-    expect(onPageChange).toHaveBeenLastCalledWith(4);
-    fireEvent.click(screen.getByRole('link', { name: 'Page 1' }));
-    expect(onPageChange).toHaveBeenLastCalledWith(1);
+    expect(onNext).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('link', { name: 'Previous page' }), { ctrlKey: true });
+    expect(onPrev).not.toHaveBeenCalled();
   });
 
-  it('lets modified clicks open a new tab', () => {
-    const onPageChange = vi.fn();
-    render(
-      <ListPagination
-        page={1}
-        pageSize={25}
-        total={100}
-        onPageChange={onPageChange}
-        hrefFor={hrefFor}
-      />
+  it('has no Previous on page 1, no Next on the last page, nothing for a single page', () => {
+    const a = render(
+      <ListPagination page={1} totalPages={3} nextHref="/b" onPrev={vi.fn()} onNext={vi.fn()} />
     );
-    fireEvent.click(screen.getByRole('link', { name: 'Page 2' }), { ctrlKey: true });
-    expect(onPageChange).not.toHaveBeenCalled();
-  });
-
-  it('has no Next on the last page', () => {
-    render(
-      <ListPagination page={4} pageSize={25} total={100} onPageChange={vi.fn()} hrefFor={hrefFor} />
+    expect(a.queryByRole('link', { name: 'Previous page' })).toBeNull();
+    a.unmount();
+    const b = render(
+      <ListPagination page={3} totalPages={3} prevHref="/a" onPrev={vi.fn()} onNext={vi.fn()} />
     );
-    expect(screen.queryByRole('link', { name: 'Next page' })).toBeNull();
-    expect(screen.getByText(/Page/, { selector: 'p' })).toHaveTextContent('Page 4 of 4');
-  });
-
-  it('renders nothing for one page or none', () => {
-    const a = render(<ListPagination page={1} pageSize={25} total={0} onPageChange={vi.fn()} />);
-    expect(a.container).toBeEmptyDOMElement();
-    const b = render(<ListPagination page={1} pageSize={25} total={10} onPageChange={vi.fn()} />);
-    expect(b.container).toBeEmptyDOMElement();
+    expect(b.queryByRole('link', { name: 'Next page' })).toBeNull();
+    b.unmount();
+    const c = render(<ListPagination page={1} totalPages={1} onPrev={vi.fn()} onNext={vi.fn()} />);
+    expect(c.container).toBeEmptyDOMElement();
   });
 });
