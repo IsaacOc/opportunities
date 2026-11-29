@@ -39,8 +39,15 @@ export async function startLoginReturningTo(
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const original = window.location.pathname + window.location.search + window.location.hash;
   rememberReturnHash(returnTo);
-  const swap = returnTo !== original;
-  if (swap) window.history.replaceState(window.history.state, '', returnTo);
+  let swap = returnTo !== original;
+  if (swap) {
+    try {
+      window.history.replaceState(window.history.state, '', returnTo);
+    } catch {
+      // Not a same-origin path (SecurityError): sign in returning here instead.
+      swap = false;
+    }
+  }
   const result = await startLogin(login);
   if (swap) window.history.replaceState(window.history.state, '', original);
   return result;
