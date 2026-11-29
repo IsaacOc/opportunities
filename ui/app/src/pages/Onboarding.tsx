@@ -469,7 +469,11 @@ export default function Onboarding() {
             </ul>
             <button
               type="button"
-              onClick={() => setPhase('profile')}
+              onClick={() => {
+                // Stay on the form: without this the paywall stage snaps back to plans.
+                userForcedChatRef.current = true;
+                setPhase('profile');
+              }}
               className="link self-start text-sm"
             >
               Change answers
