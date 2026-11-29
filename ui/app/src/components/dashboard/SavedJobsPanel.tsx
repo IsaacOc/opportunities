@@ -17,25 +17,6 @@ import { canDirectApply, savedJobsRemaining, type TierAccess } from '@/utils/fre
 import { Button } from '@/components/ui/Button';
 import { EmptyState, ErrorState, SkeletonRows } from '@/components/ui/States';
 
-function toCardSnapshot(snap: ApiSnapshot | null): OpportunitySnapshot | null {
-  if (!snap) return null;
-  return {
-    title: snap.title,
-    company: snap.issuing_entity,
-    location: snap.anchor_location
-      ? [snap.anchor_location.city, snap.anchor_location.region, snap.anchor_location.country]
-          .filter(Boolean)
-          .join(', ')
-      : undefined,
-    posted_at: snap.posted_at,
-    deadline: snap.deadline,
-    salary_min: snap.amount_min,
-    salary_max: snap.amount_max,
-    currency: snap.currency,
-    kind: snap.kind,
-  };
-}
-
 export function SavedJobsPanel({
   tier,
   onUpgrade,
@@ -51,6 +32,7 @@ export function SavedJobsPanel({
   const [hasError, setHasError] = useState(false);
   const [snapshots, setSnapshots] = useState<Record<string, OpportunitySnapshot | null>>({});
   const [pendingItems, setPendingItems] = useState<Set<string>>(new Set());
+  const snapshotTried = useRef<Set<string>>(new Set());
   // The server refused a save past the free cap (402 saved_jobs_limit).
   const [capHit, setCapHit] = useState(false);
 

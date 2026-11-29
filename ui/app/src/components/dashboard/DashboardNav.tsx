@@ -131,7 +131,7 @@ export function DashboardNav({
             tabIndex={selected ? 0 : -1}
             onClick={() => onNavigate(s.id)}
             className={clsx(
-              'inline-flex shrink-0 items-center gap-2.5 font-semibold transition-colors',
+              'inline-flex shrink-0 items-center gap-2.5 font-semibold',
               vertical
                 ? 'min-h-[48px] w-full rounded-full px-4 text-left'
                 : 'min-h-[44px] rounded-full border-[1.5px] px-4 text-sm',

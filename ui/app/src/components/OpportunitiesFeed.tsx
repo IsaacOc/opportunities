@@ -20,9 +20,6 @@ import {
 import { useI18n } from '@/i18n/I18nProvider';
 import type { StringKey } from '@/i18n/strings';
 import { useToast } from '@/hooks/useToast';
-import { useSubscription } from '@/hooks/useSubscription';
-import { matchAllowance, splitShortlist } from '@/utils/freeTier';
-import { LockedMatches } from '@/components/dashboard/LockedMatches';
 import { SortPicker } from '@/components/ui/SortPicker';
 import type { SearchParams } from '@/types/search';
 import { openApplyAndTrack } from '@/utils/apply';

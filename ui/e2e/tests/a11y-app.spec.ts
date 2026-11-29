@@ -59,6 +59,9 @@ for (const scheme of ['light', 'dark'] as const) {
         await page.clock.setFixedTime(new Date(NOW));
         await signIn(page, s.state(), s.next);
         await s.ready(page);
+        // A click may leave a control under the translucent sticky header;
+        // measure the page as people land on it.
+        await page.evaluate(() => window.scrollTo(0, 0));
         const results = await new AxeBuilder({ page })
           .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
           .analyze();
