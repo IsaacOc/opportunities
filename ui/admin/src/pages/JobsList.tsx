@@ -15,8 +15,7 @@ import {
   ErrorBlock,
   LoadingSkeleton,
   StatusBadge,
-  useToast,
-} from "@/components/ui";
+  useToast, ScrollTable } from "@/components/ui";
 
 const PAGE_SIZE = 25;
 
@@ -147,14 +146,9 @@ export function JobsList() {
       </div>
 
       <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: selected
-            ? "minmax(0, 1.1fr) minmax(0, 1fr)"
-            : "1fr",
-          gap: "1rem",
-          alignItems: "start",
-        }}
+        className={`grid grid-cols-1 items-start gap-4 ${
+          selected ? "lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]" : ""
+        }`}
       >
         <Card padding={false}>
           {list.isLoading && <LoadingSkeleton type="table-row" rows={8} />}
@@ -168,7 +162,7 @@ export function JobsList() {
           )}
           {list.data && (
             <>
-              <table>
+              <ScrollTable>
                 <thead>
                   <tr>
                     <th>Title</th>
@@ -186,7 +180,7 @@ export function JobsList() {
                       style={{
                         cursor: "pointer",
                         background:
-                          selected === j.slug ? "#eef2ff" : undefined,
+                          selected === j.slug ? "rgb(var(--sw-brand-soft))" : undefined,
                       }}
                     >
                       <td>
@@ -236,7 +230,7 @@ export function JobsList() {
                     </tr>
                   )}
                 </tbody>
-              </table>
+              </ScrollTable>
               <div
                 style={{
                   display: "flex",

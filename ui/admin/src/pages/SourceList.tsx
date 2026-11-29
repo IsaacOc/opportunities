@@ -16,8 +16,7 @@ import {
   ErrorBlock,
   LoadingSkeleton,
   StatusBadge,
-  useToast,
-} from "@/components/ui";
+  useToast, ScrollTable } from "@/components/ui";
 
 const PAGE_SIZE = 25;
 
@@ -250,7 +249,7 @@ export function SourceList() {
         </Card>
       ) : (
         <Card padding={false}>
-          <table>
+          <ScrollTable>
             <thead>
               <tr>
                 <th>Source</th>
@@ -317,7 +316,7 @@ export function SourceList() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ScrollTable>
           {tab === "all" && (
             <div
               style={{

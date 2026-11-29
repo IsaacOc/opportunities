@@ -13,8 +13,7 @@ import {
   ErrorBlock,
   LoadingSkeleton,
   StatusBadge,
-  useToast,
-} from "@/components/ui";
+  useToast, ScrollTable } from "@/components/ui";
 
 type SortKey = "ingested_at" | "joined_at" | "source";
 type SortDir = "asc" | "desc";
@@ -160,7 +159,7 @@ export function OpportunityTrace() {
         </Card>
       ) : (
         <Card padding={false}>
-          <table>
+          <ScrollTable>
             <thead>
               <tr>
                 <th>Variant</th>
@@ -257,7 +256,7 @@ export function OpportunityTrace() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ScrollTable>
         </Card>
       )}
     </div>
