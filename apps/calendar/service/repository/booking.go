@@ -9,9 +9,11 @@ import (
 	"github.com/pitabwire/frame/v2/datastore"
 	"github.com/pitabwire/frame/v2/datastore/pool"
 	"github.com/pitabwire/frame/v2/workerpool"
+	"github.com/pitabwire/util"
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/models"
+	"github.com/stawi-opportunities/opportunities/pkg/leasedoutbox"
 )
 
 type busyRepository struct {
@@ -259,20 +261,36 @@ func (r *syncOutboxRepository) ListPending(ctx context.Context, limit int) ([]*m
 	return out, nil
 }
 
-func (r *syncOutboxRepository) MarkSent(ctx context.Context, id string) error {
-	return r.Pool().DB(ctx, false).Model(&models.SyncOutbox{}).
-		Where("id = ?", id).
-		Updates(map[string]any{"status": models.OutboxSent, "attempts": gorm.Expr("attempts + 1")}).Error
+// syncOutboxTable is the delivery lease over cal_sync_outbox (pkg/leasedoutbox).
+var syncOutboxTable = leasedoutbox.Table{Name: models.SyncOutbox{}.TableName(), MaxAttempts: 10}
+
+func (r *syncOutboxRepository) Claim(ctx context.Context, limit int, lease time.Duration) ([]*models.SyncOutbox, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var out []*models.SyncOutbox
+	if err := syncOutboxTable.Claim(r.Pool().DB(ctx, false), util.IDString(), lease, limit, &out); err != nil {
+		return nil, fmt.Errorf("calendar: %w", err)
+	}
+	return out, nil
 }
 
-func (r *syncOutboxRepository) MarkFailed(ctx context.Context, id string, attempts int, errMsg string) error {
-	status := models.OutboxPending
-	if attempts >= 10 {
-		status = models.OutboxFailed
+func (r *syncOutboxRepository) Renew(ctx context.Context, id, claimToken string, lease time.Duration) error {
+	return syncOutboxErr(syncOutboxTable.Renew(r.Pool().DB(ctx, false), id, claimToken, lease))
+}
+
+func (r *syncOutboxRepository) MarkSent(ctx context.Context, id, claimToken string) error {
+	return syncOutboxErr(syncOutboxTable.MarkSent(r.Pool().DB(ctx, false), id, claimToken, map[string]any{"last_error": ""}))
+}
+
+func (r *syncOutboxRepository) MarkFailed(ctx context.Context, id, claimToken, errMsg string, retryAfter time.Duration) error {
+	return syncOutboxErr(syncOutboxTable.MarkFailed(r.Pool().DB(ctx, false), id, claimToken, retryAfter,
+		map[string]any{"last_error": errMsg}))
+}
+
+func syncOutboxErr(err error) error {
+	if errors.Is(err, leasedoutbox.ErrNotHeld) {
+		return fmt.Errorf("%w: %w", models.ErrNotFound, err)
 	}
-	return r.Pool().DB(ctx, false).Model(&models.SyncOutbox{}).
-		Where("id = ?", id).
-		Updates(map[string]any{
-			"status": status, "attempts": attempts, "last_error": errMsg,
-		}).Error
+	return err
 }

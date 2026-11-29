@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/notification/v1/notificationv1connect"
 	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
 	"connectrpc.com/connect"
@@ -105,5 +106,125 @@ func TestOrDefault(t *testing.T) {
 	}
 	if OrDefault("x", "def") != "x" {
 		t.Fatal()
+	}
+}
+
+type rejectingNotificationService struct {
+	notificationv1connect.UnimplementedNotificationServiceHandler
+	code connect.Code
+}
+
+func (r rejectingNotificationService) Send(
+	context.Context,
+	*connect.Request[notificationv1.SendRequest],
+	*connect.ServerStream[notificationv1.SendResponse],
+) error {
+	return connect.NewError(r.code, nil)
+}
+
+// A rejected server-streaming Send must surface as an error: the outcome only
+// arrives through the stream, and callers (the ATS outbox) mark an intent
+// delivered when Send returns nil.
+func TestSend_ReturnsTheRejectionOfTheSendStream(t *testing.T) {
+	codes := []connect.Code{
+		connect.CodeUnauthenticated,
+		connect.CodePermissionDenied,
+		connect.CodeInvalidArgument,
+		connect.CodeUnavailable,
+	}
+	for _, code := range codes {
+		t.Run(code.String(), func(t *testing.T) {
+			_, h := notificationv1connect.NewNotificationServiceHandler(rejectingNotificationService{code: code})
+			srv := httptest.NewServer(h)
+			t.Cleanup(srv.Close)
+			cli := notificationv1connect.NewNotificationServiceClient(http.DefaultClient, srv.URL)
+
+			err := Send(context.Background(), cli, Message{Template: "t", ProfileID: "p"})
+			if err == nil {
+				t.Fatalf("Send returned nil for a %v rejection", code)
+			}
+			if got := connect.CodeOf(err); got != code {
+				t.Fatalf("code = %v, want %v", got, code)
+			}
+		})
+	}
+}
+
+type statusNotificationService struct {
+	notificationv1connect.UnimplementedNotificationServiceHandler
+	responses []*notificationv1.SendResponse
+	gotIDs    []string
+}
+
+func (s *statusNotificationService) Send(
+	_ context.Context,
+	req *connect.Request[notificationv1.SendRequest],
+	stream *connect.ServerStream[notificationv1.SendResponse],
+) error {
+	for _, n := range req.Msg.GetData() {
+		s.gotIDs = append(s.gotIDs, n.GetId())
+	}
+	for _, r := range s.responses {
+		if err := stream.Send(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// M1: service-notification reports each item's outcome inside the stream; an
+// item it did not queue is a failed send even though the RPC succeeded.
+func TestSend_ChecksEveryItemStatus(t *testing.T) {
+	status := func(st commonv1.STATUS, state commonv1.STATE) *notificationv1.SendResponse {
+		return &notificationv1.SendResponse{Data: []*commonv1.StatusResponse{{Id: "n1", Status: st, State: state}}}
+	}
+	cases := []struct {
+		name      string
+		responses []*notificationv1.SendResponse
+		wantErr   bool
+	}{
+		{name: "queued", responses: []*notificationv1.SendResponse{status(commonv1.STATUS_QUEUED, commonv1.STATE_CREATED)}},
+		{name: "successful", responses: []*notificationv1.SendResponse{status(commonv1.STATUS_SUCCESSFUL, commonv1.STATE_ACTIVE)}},
+		{name: "failed item", responses: []*notificationv1.SendResponse{status(commonv1.STATUS_FAILED, commonv1.STATE_CREATED)}, wantErr: true},
+		{name: "deleted item", responses: []*notificationv1.SendResponse{status(commonv1.STATUS_QUEUED, commonv1.STATE_DELETED)}, wantErr: true},
+		{name: "failed item after an accepted one", responses: []*notificationv1.SendResponse{
+			status(commonv1.STATUS_QUEUED, commonv1.STATE_CREATED), status(commonv1.STATUS_FAILED, commonv1.STATE_CREATED),
+		}, wantErr: true},
+		{name: "no response is not a failure", responses: nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &statusNotificationService{responses: tc.responses}
+			_, h := notificationv1connect.NewNotificationServiceHandler(svc)
+			srv := httptest.NewServer(h)
+			t.Cleanup(srv.Close)
+			cli := notificationv1connect.NewNotificationServiceClient(http.DefaultClient, srv.URL)
+
+			err := Send(context.Background(), cli, Message{ID: "d4l1000000000000000a", Template: "t", ProfileID: "p"})
+			if tc.wantErr && err == nil {
+				t.Fatal("Send returned nil for a rejected item")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if len(svc.gotIDs) != 1 || svc.gotIDs[0] != "d4l1000000000000000a" {
+				t.Fatalf("notification ids = %v, want the caller's id", svc.gotIDs)
+			}
+		})
+	}
+}
+
+// nilStreamClient returns neither a stream nor an error (a test double).
+type nilStreamClient struct {
+	notificationv1connect.NotificationServiceClient
+}
+
+func (nilStreamClient) Send(context.Context, *connect.Request[notificationv1.SendRequest]) (*connect.ServerStreamForClient[notificationv1.SendResponse], error) {
+	return nil, nil
+}
+
+func TestSend_NilStreamDoesNotPanic(t *testing.T) {
+	if err := Send(context.Background(), nilStreamClient{}, Message{Template: "t", ProfileID: "p"}); err != nil {
+		t.Fatalf("Send: %v", err)
 	}
 }

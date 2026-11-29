@@ -10,6 +10,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/leasedoutbox"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
@@ -22,7 +23,18 @@ type OutboxWorker struct {
 	Interval time.Duration
 	// Batch size per cycle.
 	Batch int
+	// Lease is how long a claimed row is held; zero uses OutboxLease.
+	Lease time.Duration
+	// RetryBase is the first retry delay after a failed delivery; it
+	// doubles per attempt up to outboxRetryCap. Zero uses outboxRetryBase.
+	RetryBase time.Duration
 }
+
+const (
+	outboxBatch     = 10
+	outboxRetryBase = 15 * time.Second
+	outboxRetryCap  = 30 * time.Minute
+)
 
 // Run loops until ctx is cancelled. Safe to start once per process.
 func (w *OutboxWorker) Run(ctx context.Context) {
@@ -35,7 +47,7 @@ func (w *OutboxWorker) Run(ctx context.Context) {
 	}
 	batch := w.Batch
 	if batch <= 0 {
-		batch = 25
+		batch = outboxBatch
 	}
 	log := util.Log(ctx)
 	log.Info("ats: outbox worker started")
@@ -55,23 +67,44 @@ func (w *OutboxWorker) Run(ctx context.Context) {
 }
 
 func (w *OutboxWorker) drain(ctx context.Context, batch int) {
-	rows, err := w.Outbox.ListPending(ctx, batch)
+	lease := w.Lease
+	if lease <= 0 {
+		lease = OutboxLease
+	}
+	rows, err := w.Outbox.Claim(ctx, batch, lease)
 	if err != nil {
-		util.Log(ctx).WithError(err).Warn("ats: outbox list pending")
+		util.Log(ctx).WithError(err).Warn("ats: outbox claim")
 		return
 	}
 	for _, msg := range rows {
-		if err := w.deliver(ctx, msg); err != nil {
-			attempts := msg.Attempts + 1
-			_ = w.Outbox.MarkFailed(ctx, msg.ID, attempts)
-			util.Log(ctx).WithError(err).WithField("outbox_id", msg.ID).
-				WithField("attempts", attempts).Warn("ats: outbox deliver failed")
+		log := util.Log(ctx).WithField("outbox_id", msg.ID).WithField("attempts", msg.Attempts)
+		// The claim covers the batch, delivery is per row: renew this row's
+		// lease right before sending it. If it lapsed and another drain
+		// reclaimed the row, that drain sends it, not this one.
+		if err := w.Outbox.Renew(ctx, msg.ID, msg.ClaimToken, lease); err != nil {
+			log.WithError(err).Debug("ats: outbox row reclaimed by another sender; skipped")
 			continue
 		}
-		if err := w.Outbox.MarkSent(ctx, msg.ID); err != nil {
-			util.Log(ctx).WithError(err).WithField("outbox_id", msg.ID).Warn("ats: outbox mark sent")
+		if err := w.deliver(ctx, msg); err != nil {
+			log.WithError(err).Warn("ats: outbox deliver failed")
+			retry := retryDelay(w.RetryBase, msg.Attempts)
+			if markErr := w.Outbox.MarkFailed(ctx, msg.ID, msg.ClaimToken, retry); markErr != nil {
+				log.WithError(markErr).Warn("ats: outbox mark failed")
+			}
+			continue
+		}
+		if err := w.Outbox.MarkSent(ctx, msg.ID, msg.ClaimToken); err != nil {
+			log.WithError(err).Warn("ats: outbox mark sent")
 		}
 	}
+}
+
+// retryDelay is the backoff before the next attempt of a failed delivery.
+func retryDelay(base time.Duration, attempts int) time.Duration {
+	if base <= 0 {
+		base = outboxRetryBase
+	}
+	return leasedoutbox.Backoff(base, outboxRetryCap, attempts)
 }
 
 func (w *OutboxWorker) deliver(ctx context.Context, msg *models.OutboxMessage) error {
@@ -87,20 +120,12 @@ func (w *OutboxWorker) deliver(ctx context.Context, msg *models.OutboxMessage) e
 	if err := json.Unmarshal([]byte(msg.PayloadJSON), &payload); err != nil {
 		return err
 	}
-	profileID, _ := payload["profile_id"].(string)
-	if profileID == "" {
+	msgOut := interviewMessage(w.Template, msg.ID, payload)
+	if msgOut.ProfileID == "" {
 		// Nothing to deliver; treat as done.
 		return nil
 	}
-	tmpl := w.Template
-	if tmpl == "" {
-		tmpl = "template.opportunities.ats.interview.scheduled"
-	}
-	return notify.Send(ctx, w.Notify, notify.Message{
-		Template:  tmpl,
-		ProfileID: profileID,
-		Variables: payload,
-	})
+	return notify.Send(ctx, w.Notify, msgOut)
 }
 
 type notifyUnavailableError struct{}

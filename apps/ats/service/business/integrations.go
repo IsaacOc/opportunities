@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/notification/v1/notificationv1connect"
+	"github.com/pitabwire/frame/v2/data"
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
@@ -267,6 +268,9 @@ type NotificationNotifier struct {
 	Template string
 	// SiteBaseURL for deep links in email templates.
 	SiteBaseURL string
+	// RetryBase is the delay before the outbox worker retries a failed
+	// immediate send; zero uses the worker's default.
+	RetryBase time.Duration
 }
 
 func (n NotificationNotifier) EnqueueInterviewScheduled(
@@ -303,37 +307,94 @@ func (n NotificationNotifier) EnqueueInterviewScheduled(
 	if n.SiteBaseURL != "" {
 		payload["book_url"] = strings.TrimRight(n.SiteBaseURL, "/") + "/interview/" + interview.ID
 	}
-	raw, _ := json.Marshal(payload)
-	if n.Outbox != nil {
-		_ = n.Outbox.Create(ctx, &models.OutboxMessage{
-			Kind:           models.OutboxKindInterviewScheduled,
-			PayloadJSON:    string(raw),
-			IdempotencyKey: "interview.scheduled:" + interview.ID,
-			Status:         models.OutboxPending,
-		})
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("ats: encode interview notification: %w", err)
 	}
-	// Immediate send when client configured (outbox worker also drains later).
-	if n.Notify != nil && application.ProfileID != "" {
-		tmpl := n.Template
-		if tmpl == "" {
-			tmpl = "template.opportunities.ats.interview.scheduled"
+	sendNow := n.Notify != nil && application.ProfileID != ""
+	if n.Outbox == nil {
+		if sendNow {
+			if err := notify.Send(ctx, n.Notify, interviewMessage(n.Template, "", payload)); err != nil {
+				util.Log(ctx).WithError(err).WithField("interview_id", interview.ID).
+					Warn("ats: interview notify send failed (no outbox configured)")
+			}
 		}
-		vars := map[string]any{
-			"job_title":  jobTitle,
-			"slot_start": payload["slot_start"],
-			"slot_end":   payload["slot_end"],
-			"book_url":   payload["book_url"],
-			"ics":        ics,
+		return nil
+	}
+	// The outbox row is the durable intent. When it can send now, the booking
+	// creates the row already leased to itself, so a concurrent drain (this
+	// pod or another during a rollout) skips it; the drain retries whatever
+	// this send does not close. The row id is chosen up front: it is also
+	// the notification id, so any repeat delivery of the intent is stored
+	// once by service-notification.
+	row := &models.OutboxMessage{
+		Kind:           models.OutboxKindInterviewScheduled,
+		PayloadJSON:    string(raw),
+		IdempotencyKey: "interview.scheduled:" + interview.ID,
+		Status:         models.OutboxPending,
+	}
+	row.ID = util.IDString()
+	log := util.Log(ctx).WithField("interview_id", interview.ID).WithField("outbox_id", row.ID)
+	if !sendNow {
+		if err := n.Outbox.Create(ctx, row); err != nil && !data.ErrorIsDuplicateKey(err) {
+			log.WithError(err).Warn("ats: interview notification intent not recorded")
 		}
-		if err := notify.Send(ctx, n.Notify, notify.Message{
-			Template:  tmpl,
-			ProfileID: application.ProfileID,
-			Variables: vars,
-		}); err != nil {
-			util.Log(ctx).WithError(err).Warn("ats: interview notify send failed; remains in outbox")
+		return nil
+	}
+	createErr := n.Outbox.CreateClaimed(ctx, row, OutboxLease)
+	if data.ErrorIsDuplicateKey(createErr) {
+		// The intent already exists (a re-delivered booking): its row is the
+		// drain's to deliver, so do not send a second time here.
+		log.Debug("ats: interview notification intent exists; left to the outbox worker")
+		return nil
+	}
+	sendErr := notify.Send(ctx, n.Notify, interviewMessage(n.Template, row.ID, payload))
+	if sendErr != nil {
+		log.WithError(sendErr).Warn("ats: interview notify send failed; the outbox worker retries")
+	}
+	if createErr != nil {
+		// The row could not be written (transient): the email was still
+		// attempted. Record the intent now, sent or pending for the drain.
+		log.WithError(createErr).Warn("ats: interview notification intent not recorded before send")
+		row.ClaimToken, row.LeaseUntil, row.Attempts = "", nil, 1
+		row.Status = models.OutboxSent
+		if sendErr != nil {
+			row.Status = models.OutboxPending
 		}
+		if err := n.Outbox.Create(ctx, row); err != nil && !data.ErrorIsDuplicateKey(err) {
+			log.WithError(err).Error("ats: interview notification intent not recorded")
+		}
+		return nil
+	}
+	if sendErr != nil {
+		if markErr := n.Outbox.MarkFailed(ctx, row.ID, row.ClaimToken, retryDelay(n.RetryBase, 1)); markErr != nil {
+			log.WithError(markErr).Warn("ats: interview notification not released for retry; the lease expiry does it")
+		}
+		return nil
+	}
+	if err := n.Outbox.MarkSent(ctx, row.ID, row.ClaimToken); err != nil {
+		log.WithError(err).Warn("ats: interview notification sent but outbox row not closed")
 	}
 	return nil
+}
+
+// OutboxLease is how long one sender holds an outbox row; a sender that dies
+// mid-send loses it after this and the next drain retries the row. It is well
+// above the notification client's request timeout.
+const OutboxLease = 2 * time.Minute
+
+// interviewMessage builds the interview.scheduled notification from the
+// outbox payload, so the immediate send and the outbox worker deliver the
+// same message. id is the outbox row id: service-notification stores the
+// notification under it, so a repeated delivery of the same row is dropped.
+func interviewMessage(template, id string, payload map[string]any) notify.Message {
+	profileID, _ := payload["profile_id"].(string)
+	return notify.Message{
+		ID:        id,
+		Template:  notify.OrDefault(template, notify.DefaultTemplateATSInterviewScheduled),
+		ProfileID: profileID,
+		Variables: payload,
+	}
 }
 
 // HeuristicAI produces useful text without an LLM key (still production-usable).

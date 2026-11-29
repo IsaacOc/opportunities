@@ -150,12 +150,19 @@ type SyncOutbox struct {
 	Status       string `gorm:"type:varchar(20);not null;default:'pending';index" json:"status"`
 	Attempts     int    `gorm:"not null;default:0" json:"attempts"`
 	LastError    string `gorm:"type:text;not null;default:''" json:"last_error"`
+	// LeaseUntil and ClaimToken are set while one drain holds the row
+	// (status sending). An expired lease is reclaimed by the next drain.
+	LeaseUntil *time.Time `gorm:"index" json:"lease_until,omitempty"`
+	ClaimToken string     `gorm:"type:varchar(40);not null;default:''" json:"-"`
+	// NextAttemptAt delays the retry of a failed delivery (backoff).
+	NextAttemptAt *time.Time `gorm:"index" json:"next_attempt_at,omitempty"`
 }
 
 func (SyncOutbox) TableName() string { return "cal_sync_outbox" }
 
 const (
 	OutboxPending = "pending"
+	OutboxSending = "sending"
 	OutboxSent    = "sent"
 	OutboxFailed  = "failed"
 	ActionUpsert  = "upsert"

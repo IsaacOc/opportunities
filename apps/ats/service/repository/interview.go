@@ -9,9 +9,11 @@ import (
 	"github.com/pitabwire/frame/v2/datastore"
 	"github.com/pitabwire/frame/v2/datastore/pool"
 	"github.com/pitabwire/frame/v2/workerpool"
+	"github.com/pitabwire/util"
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+	"github.com/stawi-opportunities/opportunities/pkg/leasedoutbox"
 )
 
 type availabilityRepository struct {
@@ -194,34 +196,52 @@ func (r *outboxRepository) ListPending(ctx context.Context, limit int) ([]*model
 	return out, nil
 }
 
-func (r *outboxRepository) MarkSent(ctx context.Context, id string) error {
-	res := r.Pool().DB(ctx, false).Model(&models.OutboxMessage{}).
-		Where("id = ? AND status = ?", id, models.OutboxPending).
-		Updates(map[string]any{
-			"status":   models.OutboxSent,
-			"attempts": gorm.Expr("attempts + 1"),
-		})
-	if res.Error != nil {
-		return fmt.Errorf("ats: mark outbox sent: %w", res.Error)
+// outboxTable is the delivery lease over ats_outbox (pkg/leasedoutbox).
+var outboxTable = leasedoutbox.Table{Name: models.OutboxMessage{}.TableName(), MaxAttempts: 8}
+
+func (r *outboxRepository) Claim(ctx context.Context, limit int, lease time.Duration) ([]*models.OutboxMessage, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
 	}
-	return nil
+	var out []*models.OutboxMessage
+	if err := outboxTable.Claim(r.Pool().DB(ctx, false), util.IDString(), lease, limit, &out); err != nil {
+		return nil, fmt.Errorf("ats: %w", err)
+	}
+	return out, nil
 }
 
-func (r *outboxRepository) MarkFailed(ctx context.Context, id string, attempts int) error {
-	status := models.OutboxPending
-	if attempts >= 8 {
-		status = models.OutboxFailed
+func (r *outboxRepository) CreateClaimed(ctx context.Context, msg *models.OutboxMessage, lease time.Duration) error {
+	until, err := leasedoutbox.LeaseUntil(r.Pool().DB(ctx, false), lease)
+	if err != nil {
+		return fmt.Errorf("ats: outbox lease: %w", err)
 	}
-	res := r.Pool().DB(ctx, false).Model(&models.OutboxMessage{}).
-		Where("id = ?", id).
-		Updates(map[string]any{
-			"status":   status,
-			"attempts": attempts,
-		})
-	if res.Error != nil {
-		return fmt.Errorf("ats: mark outbox failed: %w", res.Error)
+	msg.Status = models.OutboxSending
+	msg.ClaimToken = util.IDString()
+	msg.LeaseUntil = &until
+	msg.Attempts = 1
+	return r.Create(ctx, msg)
+}
+
+func (r *outboxRepository) Renew(ctx context.Context, id, claimToken string, lease time.Duration) error {
+	return outboxErr(outboxTable.Renew(r.Pool().DB(ctx, false), id, claimToken, lease))
+}
+
+// MarkSent closes a row the caller holds after a successful delivery.
+func (r *outboxRepository) MarkSent(ctx context.Context, id, claimToken string) error {
+	return outboxErr(outboxTable.MarkSent(r.Pool().DB(ctx, false), id, claimToken, nil))
+}
+
+// MarkFailed returns a held row to pending, due after retryAfter, or fails it
+// once the claims have used up the attempt ceiling.
+func (r *outboxRepository) MarkFailed(ctx context.Context, id, claimToken string, retryAfter time.Duration) error {
+	return outboxErr(outboxTable.MarkFailed(r.Pool().DB(ctx, false), id, claimToken, retryAfter, nil))
+}
+
+func outboxErr(err error) error {
+	if errors.Is(err, leasedoutbox.ErrNotHeld) {
+		return fmt.Errorf("%w: %w", models.ErrNotFound, err)
 	}
-	return nil
+	return err
 }
 
 type aiRunRepository struct {
