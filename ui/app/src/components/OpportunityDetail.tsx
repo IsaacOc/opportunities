@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchSnapshot } from '@/api/snapshot';
 import { pingApply, pingJobView } from '@/api/views';
@@ -44,8 +44,14 @@ import HowToApplySection from '@/components/HowToApplySection';
 // Jobs are most of the traffic: their body ships with the page, not as a second request.
 import JobBody from '@/components/bodies/JobBody';
 import { OpportunitySideChat } from '@/components/OpportunitySideChat';
-import { RelatedOpportunities } from '@/components/RelatedOpportunities';
-import { JobFitPanel } from '@/components/JobFitPanel';
+// Below the fold: loaded after the page is up, so their code (JobRow, the
+// tools API) is never on the path to the first render.
+const RelatedOpportunities = lazy(() =>
+  import('@/components/RelatedOpportunities').then((m) => ({ default: m.RelatedOpportunities }))
+);
+const JobFitPanel = lazy(() =>
+  import('@/components/JobFitPanel').then((m) => ({ default: m.JobFitPanel }))
+);
 import { useAuth } from '@/providers/AuthProvider';
 
 // Bodies are static imports: a lazy body would render a fallback first and
@@ -230,24 +236,30 @@ export default function OpportunityDetail() {
           />
 
           <div className="lg:hidden">
-            <JobFitPanel
-              opportunityId={snap.id}
-              title={snap.title}
-              description={snap.description}
-            />
+            <Suspense fallback={null}>
+              <JobFitPanel
+                opportunityId={snap.id}
+                title={snap.title}
+                description={snap.description}
+              />
+            </Suspense>
           </div>
 
-          <RelatedOpportunities snap={snap} />
+          <Suspense fallback={null}>
+            <RelatedOpportunities snap={snap} />
+          </Suspense>
         </article>
 
         <aside className="hidden lg:block" aria-label="Apply">
           <div className="sticky top-24 flex flex-col gap-6">
             <ApplyCard snap={snap} canApply={canApply} mountedAtRef={mountedAtRef} t={t} />
-            <JobFitPanel
-              opportunityId={snap.id}
-              title={snap.title}
-              description={snap.description}
-            />
+            <Suspense fallback={null}>
+              <JobFitPanel
+                opportunityId={snap.id}
+                title={snap.title}
+                description={snap.description}
+              />
+            </Suspense>
           </div>
         </aside>
       </div>
