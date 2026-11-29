@@ -5,16 +5,18 @@ import (
 	"testing"
 	"time"
 
-	"buf.build/gen/go/antinvestor/notification/connectrpc/go/notification/v1/notificationv1connect"
+	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/pitabwire/frame/v2"
-	"github.com/pitabwire/frame/v2/config"
-	"github.com/pitabwire/frame/v2/datastore"
-	"github.com/pitabwire/frame/v2/frametests"
-	"github.com/pitabwire/frame/v2/frametests/definition"
-	"github.com/pitabwire/frame/v2/frametests/deps/testpostgres"
-	"github.com/pitabwire/frame/v2/security"
+	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/config"
+	"github.com/pitabwire/frame/v3/datastore"
+	"github.com/pitabwire/frame/v3/frametests"
+	"github.com/pitabwire/frame/v3/frametests/definition"
+	"github.com/pitabwire/frame/v3/frametests/deps/testpostgres"
+	"github.com/pitabwire/frame/v3/frametests/rlstest"
+	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/frame/v3/tenancy"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
@@ -62,6 +64,17 @@ func (s *ATSBaseTestSuite) CreateServiceWithNotify(
 	notifyClient notificationv1connect.NotificationServiceClient,
 ) (context.Context, *Deps) {
 	t.Helper()
+	return s.CreateServiceInMode(t, notifyClient, tenancy.ModeFailOpen)
+}
+
+// CreateServiceInMode is CreateServiceWithNotify under the given tenancy
+// security mode.
+func (s *ATSBaseTestSuite) CreateServiceInMode(
+	t *testing.T,
+	notifyClient notificationv1connect.NotificationServiceClient,
+	mode tenancy.SecurityMode,
+) (context.Context, *Deps) {
+	t.Helper()
 	ctx := t.Context()
 	t.Setenv("OTEL_TRACES_EXPORTER", "none")
 	t.Setenv("AUTH_REQUIRE_JWT", "false")
@@ -88,15 +101,26 @@ func (s *ATSBaseTestSuite) CreateServiceWithNotify(
 	cfg.DatabasePrimaryURL = []string{testDS.String()}
 	cfg.DatabaseReplicaURL = []string{testDS.String()}
 
+	// The testcontainer user is a superuser, which bypasses RLS. rlstest
+	// switches every application connection to a plain role after the
+	// migration, so the fail-closed tenancy policy is enforced in tests.
+	require.NoError(t, rlstest.CreateRole(ctx, testDS.String()))
+	rls := rlstest.New()
+
 	ctx, svc := frame.NewServiceWithContext(ctx,
 		frame.WithName("ats tests"),
 		frame.WithConfig(&cfg),
+		frame.WithTenancyProvider(rls),
+		frame.WithTenancySecurityMode(mode),
+		frame.WithSystemPrincipalAllowGlobal(repository.SystemPrincipalService),
 		frame.WithDatastore(),
 		frametests.WithNoopDriver(),
 	)
 	t.Cleanup(func() { svc.Stop(ctx) })
 
 	require.NoError(t, repository.Migrate(ctx, svc.DatastoreManager(), cfg.MigrationPath))
+	require.NoError(t, rlstest.GrantAll(ctx, testDS.String()))
+	rls.Enable()
 
 	dbPool := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
 	require.NotNil(t, dbPool)

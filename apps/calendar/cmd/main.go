@@ -7,10 +7,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/pitabwire/frame/v2"
-	"github.com/pitabwire/frame/v2/datastore"
-	"github.com/pitabwire/frame/v2/security"
-	"github.com/pitabwire/frame/v2/setup"
+	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/datastore"
+	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/frame/v3/setup"
 	"github.com/pitabwire/util"
 
 	calconfig "github.com/stawi-opportunities/opportunities/apps/calendar/config"
@@ -48,7 +48,12 @@ func main() {
 		}
 	}
 
-	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithConfig(&cfg), frame.WithDatastore())
+	ctx, svc := frame.NewServiceWithContext(ctx,
+		frame.WithConfig(&cfg),
+		// The export outbox drain reads every tenant's rows (repository.SystemScope).
+		frame.WithSystemPrincipalAllowGlobal(repository.SystemPrincipalService),
+		frame.WithDatastore(),
+	)
 	defer svc.Stop(ctx)
 	log = util.Log(ctx)
 

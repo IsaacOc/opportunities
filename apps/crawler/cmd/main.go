@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pitabwire/frame/v2"
-	"github.com/pitabwire/frame/v2/datastore"
-	"github.com/pitabwire/frame/v2/datastore/pool"
-	"github.com/pitabwire/frame/v2/events"
-	"github.com/pitabwire/frame/v2/security"
+	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/datastore"
+	"github.com/pitabwire/frame/v3/datastore/pool"
+	"github.com/pitabwire/frame/v3/events"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 
 	"github.com/antinvestor/service-trustage/client/workflows"
@@ -71,6 +71,9 @@ func main() {
 	// Build Frame options.
 	opts := []frame.Option{
 		frame.WithConfig(&cfg),
+		// The crawl migration builds indexes CONCURRENTLY under a match-all
+		// system principal (repository.ensureConcurrentIndexes).
+		frame.WithSystemPrincipalAllowGlobal(repository.SystemPrincipalService),
 		frame.WithDatastore(),
 	}
 	if dsn := strings.TrimSpace(cfg.ProductDatabaseURL); dsn != "" {

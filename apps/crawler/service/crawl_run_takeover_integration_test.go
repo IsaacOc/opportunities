@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pitabwire/frame/v2"
-	"github.com/pitabwire/frame/v2/frametests"
+	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/frametests"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
