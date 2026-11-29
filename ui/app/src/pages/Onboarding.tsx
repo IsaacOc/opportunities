@@ -27,6 +27,7 @@ import { StepProgress } from '@/components/onboarding/StepProgress';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { FREE_TIER } from '@design/brand';
+import { WhatsAppInvite } from '@/components/whatsapp/WhatsAppJoin';
 
 type Phase = 'profile' | 'chat' | 'plan';
 
@@ -573,6 +574,14 @@ export default function Onboarding() {
           >
             Save my answers and exit
           </button>
+        </div>
+
+        {/* Optional next step, whatever they choose above. */}
+        <div className="border-t border-muted pt-6">
+          <WhatsAppInvite
+            placement="onboarding"
+            text="Optional: join our WhatsApp group for new-job updates and quick help."
+          />
         </div>
       </div>
     </div>

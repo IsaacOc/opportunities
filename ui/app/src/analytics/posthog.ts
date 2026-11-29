@@ -145,3 +145,11 @@ export function trackApplyClick(attrs: ApplyClickAttrs): void {
   if (!initialised) return;
   posthog.capture('apply_click', { ...attrs });
 }
+
+/** Where a WhatsApp group link was shown. */
+export type WhatsAppPlacement = 'dashboard_card' | 'onboarding' | 'settings_help';
+
+export function trackWhatsAppJoin(placement: WhatsAppPlacement): void {
+  if (!initialised) return;
+  posthog.capture('whatsapp_join_click', { placement });
+}

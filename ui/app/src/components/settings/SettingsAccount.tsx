@@ -4,6 +4,8 @@ import { deleteAccount, requestDataExport } from '@/api/profile';
 import { Panel } from '@/components/dashboard/Panel';
 import { useToast } from '@/hooks/useToast';
 import type { StringKey } from '@/i18n/strings';
+import { BRAND } from '@design/brand';
+import { WhatsAppButton, whatsappGroupUrl } from '@/components/whatsapp/WhatsAppJoin';
 
 export function SettingsAccount({ t }: { t: (k: StringKey, fallback?: string) => string }) {
   const { push } = useToast();
@@ -37,6 +39,20 @@ export function SettingsAccount({ t }: { t: (k: StringKey, fallback?: string) =>
 
   return (
     <div className="space-y-6">
+      <Panel title="Help and support">
+        <p className="text-sm text-secondary">
+          Questions about your matches, your CV or your pass? We usually answer the same day.
+        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          {whatsappGroupUrl() && (
+            <WhatsAppButton placement="settings_help" label="Chat with us on WhatsApp" />
+          )}
+          <a className="btn-secondary" href={`mailto:${BRAND.supportEmail}`}>
+            Email {BRAND.supportEmail}
+          </a>
+        </div>
+      </Panel>
+
       <Panel title={t('settings.dataExport')}>
         <p className="text-sm text-secondary">{t('settings.dataExportHint')}</p>
         <button

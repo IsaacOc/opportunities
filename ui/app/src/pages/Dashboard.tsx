@@ -34,6 +34,7 @@ import { useMatchingProfileGate } from '@/hooks/useMatchingProfileGate';
 import { useSubscriptionGate } from '@/hooks/useSubscriptionGate';
 import { useUserContext } from '@/hooks/useUserContext';
 import { useRenewLink } from '@/hooks/useRenewLink';
+import { WhatsAppCard } from '@/components/whatsapp/WhatsAppJoin';
 import { UserStageBanner } from '@/components/UserStageBanner';
 import { BRAND } from '@design/brand';
 
@@ -274,6 +275,8 @@ export default function Dashboard() {
                   preferenceMissing={userCtx.readiness?.preferenceMissing ?? []}
                   onUpgrade={goToPlans}
                 />
+                {/* Below the matches, so it never competes with the main task. */}
+                <WhatsAppCard />
               </ErrorBoundary>
             )}
             {activeSection === 'cv' && (
