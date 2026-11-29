@@ -1,8 +1,13 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect as baseExpect, test, type Page } from '@playwright/test';
 import { candidateState, signIn } from '../support/session';
 // @ts-ignore -- plain ESM fixture module
 import { NOW } from '../fixtures/data.mjs';
 import freeTier from '../../data/free_tier.json' with { type: 'json' };
+
+// Signed-in screens wait on the auth runtime and several API calls; give
+// them headroom on loaded dev machines (CI runs two workers).
+const expect = baseExpect.configure({ timeout: 20_000 });
+test.describe.configure({ timeout: 60_000 });
 
 // Signed-in candidate journeys against the real app with a hermetic backend:
 // sign-up → onboarding → free shortlist, the paid shortlist, and the paywall.

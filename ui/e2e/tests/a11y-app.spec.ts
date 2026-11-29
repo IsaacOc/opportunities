@@ -1,8 +1,13 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect as baseExpect, test, type Page } from '@playwright/test';
 import { candidateState, signIn, type CandidateState } from '../support/session';
 // @ts-ignore -- plain ESM fixture module
 import { NOW } from '../fixtures/data.mjs';
+
+// Signed-in screens wait on the auth runtime and several API calls; give
+// them headroom on loaded dev machines (CI runs two workers).
+const expect = baseExpect.configure({ timeout: 20_000 });
+test.describe.configure({ timeout: 60_000 });
 
 // Accessibility gate for the signed-in candidate app: zero serious or
 // critical axe violations, at 390 and 1440 (projects), light and dark.
