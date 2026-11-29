@@ -1,0 +1,581 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { searchJobs } from '@/api/search';
+import { QUERY_KEYS } from '@/constants/queryKeys';
+import type { FacetEntry, Facets, SearchParams } from '@/types/search';
+import { JobRow } from '@/components/JobRow';
+import { ListPagination, pageHref } from '@/components/ui/ListPagination';
+import { Sheet } from '@/components/ui/Sheet';
+import { EmptyState, ErrorState, SkeletonRows } from '@/components/ui/States';
+import { employmentTypeLabel, enumKey, remoteTypeLabel, seniorityLabel } from '@/utils/labels';
+import { categoryLabel } from '@/utils/format';
+import { countryName } from '@/utils/listing';
+import { kindMeta, type KindMeta } from '@design/kinds';
+import {
+  activeFilterCount,
+  FILTER_KEYS,
+  readState,
+  writeState,
+  type FilterKey,
+  type ListingState,
+} from './listingState';
+
+export const PAGE_SIZE = 20;
+
+export interface ListingBrowserProps {
+  /** Listing type; default job. */
+  kind?: string;
+  /** Filters this page always applies (a country page, a category page). */
+  fixed?: Partial<Record<FilterKey, string>>;
+  /** Show the what/where search bar above the list. */
+  showSearch?: boolean;
+  /** Text typed into the pre-hydration form before the island mounted. */
+  typed?: { q: string; l: string };
+}
+
+const GROUPS: { key: FilterKey; label: string; option: (v: string) => string }[] = [
+  { key: 'country', label: 'Country', option: countryName },
+  { key: 'category', label: 'Category', option: categoryLabel },
+  { key: 'employment_type', label: 'Job type', option: employmentTypeLabel },
+  { key: 'remote_type', label: 'Work style', option: remoteTypeLabel },
+  { key: 'seniority', label: 'Level', option: seniorityLabel },
+];
+
+const SORT_LABELS: Record<ListingState['sort'], string> = {
+  relevance: 'Best match',
+  recent: 'Newest',
+  closing_soon: 'Closing soon',
+  quality: 'Most complete',
+  salary_high: 'Highest pay',
+};
+
+/**
+ * The one list used by /jobs/, /search/, country, category and every other
+ * listing type: search bar, filters (sidebar from lg, a sheet on phones),
+ * removable filter chips, results, numbered pages, and every state.
+ */
+export function ListingBrowser({
+  kind = 'job',
+  fixed = {},
+  showSearch = true,
+  typed,
+}: ListingBrowserProps) {
+  const meta = kindMeta(kind);
+  // A page's fixed filters never change after mount.
+  const [fixedStable] = useState(fixed);
+  const [state, setState] = useState<ListingState>(() =>
+    readState(typeof window === 'undefined' ? '' : window.location.search, fixedStable)
+  );
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const resultsRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    const onPop = () => setState(readState(window.location.search, fixedStable));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [fixedStable]);
+
+  const update = useCallback(
+    (next: Partial<ListingState>, opts: { push?: boolean; scroll?: boolean } = {}) => {
+      setState((prev) => {
+        const s = { ...prev, ...next };
+        const url = window.location.pathname + writeState(s, fixedStable);
+        if (opts.push) window.history.pushState({}, '', url);
+        else window.history.replaceState({}, '', url);
+        return s;
+      });
+      if (opts.scroll) {
+        requestAnimationFrame(() => {
+          resultsRef.current?.scrollIntoView({ block: 'start' });
+          resultsRef.current?.focus({ preventScroll: true });
+        });
+      }
+    },
+    [fixedStable]
+  );
+
+  const setFilter = (key: FilterKey, value: string | undefined) =>
+    update({ filters: { ...state.filters, [key]: value }, page: 1 });
+
+  const clearFilters = () => {
+    const filters: ListingState['filters'] = {};
+    for (const k of FILTER_KEYS) if (fixedStable[k]) filters[k] = fixedStable[k];
+    update({ filters, page: 1 });
+  };
+
+  const params = useMemo<SearchParams>(() => {
+    const q = [state.q, state.l].filter(Boolean).join(' ') || undefined;
+    return {
+      kind: meta.kind,
+      q,
+      ...state.filters,
+      sort: state.sort,
+      limit: PAGE_SIZE,
+      offset: (state.page - 1) * PAGE_SIZE,
+    };
+  }, [state, meta.kind]);
+
+  const query = useQuery({
+    queryKey: QUERY_KEYS.SEARCH(params as Record<string, unknown>),
+    queryFn: () => searchJobs(params),
+    staleTime: 60_000,
+    placeholderData: (prev) => prev,
+  });
+
+  const total = query.data?.total ?? query.data?.results.length ?? 0;
+  const results = query.data?.results ?? [];
+  const groups = useMemo(
+    () => buildGroups(query.data?.facets, state, fixedStable),
+    [query.data?.facets, state, fixedStable]
+  );
+  const filterCount = activeFilterCount(state, fixedStable);
+  const firstLoad = query.isLoading && !query.data;
+  const refreshing = query.isFetching && !!query.data;
+
+  const statusText = firstLoad
+    ? `Loading ${meta.label.toLowerCase()}…`
+    : query.isError
+      ? ''
+      : summary(total, meta, state);
+
+  return (
+    <div className="grid gap-8 lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-12">
+      <aside className="hidden lg:block" aria-label="Filters">
+        <div className="sticky top-24">
+          <FilterGroups groups={groups} state={state} onChange={setFilter} />
+          {filterCount > 0 && (
+            <button type="button" onClick={clearFilters} className="link mt-6 text-sm">
+              Clear all filters
+            </button>
+          )}
+        </div>
+      </aside>
+
+      <div className="min-w-0">
+        {showSearch && (
+          <SearchBar
+            key={`${state.q}|${state.l}`}
+            q={state.q || typed?.q || ''}
+            l={state.l || typed?.l || ''}
+            label={meta.label.toLowerCase()}
+            onSubmit={(q, l) =>
+              update({ q, l, page: 1, sort: q ? 'relevance' : 'recent' }, { push: true })
+            }
+          />
+        )}
+
+        <div className={showSearch ? 'mt-5' : ''}>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="chip lg:hidden"
+              onClick={() => setSheetOpen(true)}
+              aria-haspopup="dialog"
+            >
+              <svg
+                className="h-4 w-4"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M4 6h16M7 12h10M10 18h4" />
+              </svg>
+              Filters{filterCount > 0 ? ` (${filterCount})` : ''}
+            </button>
+            {FILTER_KEYS.filter((k) => state.filters[k] && fixedStable[k] === undefined).map(
+              (k) => (
+                <button
+                  key={k}
+                  type="button"
+                  className="chip"
+                  aria-pressed="true"
+                  onClick={() => setFilter(k, undefined)}
+                  aria-label={`Remove filter: ${GROUPS.find((g) => g.key === k)!.option(state.filters[k]!)}`}
+                >
+                  {GROUPS.find((g) => g.key === k)!.option(state.filters[k]!)}
+                  <svg
+                    className="h-3.5 w-3.5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M6 6l12 12M18 6 6 18" />
+                  </svg>
+                </button>
+              )
+            )}
+            <SortSelect
+              value={state.sort}
+              hasQuery={!!state.q}
+              onChange={(sort) => update({ sort, page: 1 })}
+            />
+          </div>
+        </div>
+
+        <h2 ref={resultsRef} tabIndex={-1} className="sr-only">
+          Results
+        </h2>
+        <p
+          className="meta mt-5 min-h-[1.5rem]"
+          role="status"
+          aria-live="polite"
+          data-testid="listing-status"
+        >
+          {statusText}
+        </p>
+
+        <div className="mt-2">
+          {firstLoad && <SkeletonRows count={8} label={`Loading ${meta.label.toLowerCase()}`} />}
+
+          {query.isError && !query.data && (
+            <ErrorState
+              title={`We couldn't load ${meta.label.toLowerCase()} just now`}
+              action={
+                <button type="button" className="btn-primary" onClick={() => void query.refetch()}>
+                  Try again
+                </button>
+              }
+            >
+              Check your connection and try again. Nothing you chose has been lost.
+            </ErrorState>
+          )}
+
+          {query.data && results.length === 0 && (
+            <NoResults
+              meta={meta}
+              state={state}
+              fixed={fixedStable}
+              onAllCountries={() => setFilter('country', undefined)}
+              onClear={() =>
+                update({ q: '', l: '', page: 1, sort: 'recent', filters: { ...fixedStable } })
+              }
+            />
+          )}
+
+          {results.length > 0 && (
+            <ul
+              className={refreshing ? 'opacity-60 transition-opacity' : 'transition-opacity'}
+              aria-busy={refreshing || undefined}
+              data-testid="listing-results"
+            >
+              {results.map((r) => (
+                <JobRow key={r.id || r.slug} result={r} showKind={meta.kind !== 'job'} />
+              ))}
+            </ul>
+          )}
+
+          {results.length > 0 && (
+            <ListPagination
+              className="mt-6 border-t border-muted pt-6"
+              page={state.page}
+              pageSize={PAGE_SIZE}
+              total={total}
+              hrefFor={(p) => pageHref(p)}
+              onPageChange={(page) => update({ page }, { push: true, scroll: true })}
+            />
+          )}
+        </div>
+      </div>
+
+      <Sheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        title="Filters"
+        side="bottom"
+        footer={
+          <div className="flex items-center gap-3">
+            {filterCount > 0 && (
+              <button type="button" onClick={clearFilters} className="btn-ghost">
+                Clear
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-primary flex-1"
+              onClick={() => setSheetOpen(false)}
+            >
+              {query.isFetching
+                ? 'Updating…'
+                : `Show ${total.toLocaleString()} ${total === 1 ? meta.singular : meta.label.toLowerCase()}`}
+            </button>
+          </div>
+        }
+      >
+        <FilterGroups groups={groups} state={state} onChange={setFilter} />
+      </Sheet>
+    </div>
+  );
+}
+
+function summary(total: number, meta: KindMeta, state: ListingState): string {
+  const noun = total === 1 ? meta.singular : meta.label.toLowerCase();
+  const where = state.filters.country ? ` in ${countryName(state.filters.country)}` : '';
+  if (total === 0)
+    return state.q
+      ? `No ${meta.label.toLowerCase()} match “${state.q}”${where}.`
+      : `No ${meta.label.toLowerCase()}${where} yet.`;
+  const n = total.toLocaleString();
+  return state.q ? `${n} ${noun} for “${state.q}”${where}` : `${n} ${noun}${where}`;
+}
+
+interface Group {
+  key: FilterKey;
+  label: string;
+  options: { value: string; label: string; count: number }[];
+}
+
+/** Facet groups with at least one option; variants like "full time" and "full_time" merge. */
+export function buildGroups(
+  facets: Facets | undefined,
+  state: ListingState,
+  fixed: Partial<Record<FilterKey, string>>
+): Group[] {
+  const out: Group[] = [];
+  for (const g of GROUPS) {
+    if (fixed[g.key] !== undefined) continue;
+    const raw = (facets?.[g.key as keyof Facets] as FacetEntry[] | undefined) ?? [];
+    const merged = new Map<string, { value: string; label: string; count: number; best: number }>();
+    for (const f of raw) {
+      if (!f.key) continue;
+      const norm = g.key === 'country' ? countryName(f.key).toLowerCase() : enumKey(f.key);
+      const label = g.option(f.key);
+      const cur = merged.get(norm);
+      if (!cur) merged.set(norm, { value: f.key, label, count: f.count, best: f.count });
+      else {
+        cur.count += f.count;
+        if (f.count > cur.best) {
+          cur.best = f.count;
+          cur.value = f.key;
+        }
+      }
+    }
+    const selected = state.filters[g.key];
+    const options = [...merged.values()].sort((a, b) => b.count - a.count);
+    if (selected && !options.some((o) => o.value === selected)) {
+      options.unshift({ value: selected, label: g.option(selected), count: 0, best: 0 });
+    }
+    if (options.length) out.push({ key: g.key, label: g.label, options });
+  }
+  return out;
+}
+
+function FilterGroups({
+  groups,
+  state,
+  onChange,
+}: {
+  groups: Group[];
+  state: ListingState;
+  onChange: (key: FilterKey, value: string | undefined) => void;
+}) {
+  if (!groups.length)
+    return <p className="text-sm text-secondary">No filters for these results.</p>;
+  return (
+    <div className="flex flex-col gap-6">
+      {groups.map((g) => (
+        <fieldset key={g.key}>
+          <legend className="text-sm font-semibold text-main">{g.label}</legend>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {g.options.slice(0, 12).map((o) => {
+              const on = state.filters[g.key] === o.value;
+              return (
+                <button
+                  key={o.value}
+                  type="button"
+                  className="chip"
+                  aria-pressed={on}
+                  onClick={() => onChange(g.key, on ? undefined : o.value)}
+                >
+                  {on && (
+                    <svg
+                      className="h-3.5 w-3.5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="m5 12 4.5 4.5L19 7" />
+                    </svg>
+                  )}
+                  {o.label}
+                  {o.count > 0 && (
+                    <span className={on ? 'opacity-80' : 'text-secondary'}>
+                      {o.count.toLocaleString()}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+      ))}
+    </div>
+  );
+}
+
+function SortSelect({
+  value,
+  hasQuery,
+  onChange,
+}: {
+  value: ListingState['sort'];
+  hasQuery: boolean;
+  onChange: (v: ListingState['sort']) => void;
+}) {
+  const id = useId();
+  const options: ListingState['sort'][] = hasQuery
+    ? ['relevance', 'recent', 'closing_soon']
+    : ['recent', 'closing_soon'];
+  return (
+    <div className="ml-auto flex items-center gap-2">
+      <label htmlFor={id} className="text-sm text-secondary">
+        Sort
+      </label>
+      <select
+        id={id}
+        value={options.includes(value) ? value : options[0]}
+        onChange={(e) => onChange(e.target.value as ListingState['sort'])}
+        className="min-h-[40px] rounded-full border-[1.5px] border-muted bg-surface py-1.5 pl-3 pr-8 text-sm font-semibold text-main"
+      >
+        {options.map((o) => (
+          <option key={o} value={o}>
+            {SORT_LABELS[o]}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+export function SearchBar({
+  q,
+  l,
+  label,
+  onSubmit,
+}: {
+  q: string;
+  l: string;
+  label: string;
+  onSubmit: (q: string, l: string) => void;
+}) {
+  const [what, setWhat] = useState(q);
+  const [where, setWhere] = useState(l);
+  const whatId = useId();
+  const whereId = useId();
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    onSubmit(what.trim(), where.trim());
+  };
+  return (
+    <form role="search" aria-label={`Search ${label}`} onSubmit={submit} className="search-bar">
+      <div className="search-field">
+        <label htmlFor={whatId}>What</label>
+        <input
+          id={whatId}
+          type="search"
+          name="q"
+          value={what}
+          onChange={(e) => setWhat(e.target.value)}
+          placeholder="Job title, skill or company"
+          enterKeyHint="search"
+          autoComplete="off"
+        />
+      </div>
+      <div className="search-field">
+        <label htmlFor={whereId}>Where</label>
+        <input
+          id={whereId}
+          type="text"
+          name="l"
+          value={where}
+          onChange={(e) => setWhere(e.target.value)}
+          placeholder="Town or region"
+          autoComplete="address-level2"
+        />
+      </div>
+      <button type="submit" className="btn-primary search-submit">
+        Search
+      </button>
+    </form>
+  );
+}
+
+function NoResults({
+  meta,
+  state,
+  fixed,
+  onAllCountries,
+  onClear,
+}: {
+  meta: KindMeta;
+  state: ListingState;
+  fixed: Partial<Record<FilterKey, string>>;
+  onAllCountries: () => void;
+  onClear: () => void;
+}) {
+  const hasQueryOrFilters = !!state.q || !!state.l || activeFilterCount(state, fixed) > 0;
+  const canWiden = !!state.filters.country && fixed.country === undefined;
+  return (
+    <div data-testid="search-no-results">
+      <EmptyState
+        title={state.q ? `Nothing matches “${state.q}” yet` : meta.empty}
+        action={
+          <>
+            {canWiden && (
+              <button type="button" className="btn-primary" onClick={onAllCountries}>
+                Search all countries
+              </button>
+            )}
+            {hasQueryOrFilters && (
+              <button
+                type="button"
+                className={canWiden ? 'btn-secondary' : 'btn-primary'}
+                onClick={onClear}
+              >
+                Clear search and filters
+              </button>
+            )}
+            <a href={`/${meta.path === 'jobs' ? 'jobs' : meta.path}/`} className="btn-ghost">
+              Browse all {meta.label.toLowerCase()}
+            </a>
+          </>
+        }
+      >
+        {state.q
+          ? 'Try a shorter or more general word, check the spelling, or widen the filters.'
+          : 'New listings arrive every morning. Create a free profile and we will tell you when one fits.'}
+      </EmptyState>
+    </div>
+  );
+}
+
+/** Island entry: reads its settings from the mount element's data attributes. */
+export default function ListingIsland() {
+  const el = typeof document !== 'undefined' ? document.getElementById('mount-listing') : null;
+  const d = el?.dataset ?? {};
+  const fixed: Partial<Record<FilterKey, string>> = {};
+  if (d.country) fixed.country = d.country.toUpperCase();
+  if (d.category) fixed.category = d.category;
+  // Keep anything typed into the static form while the script was loading.
+  const typed = {
+    q: el?.querySelector<HTMLInputElement>('input[name="q"]')?.value.trim() ?? '',
+    l: el?.querySelector<HTMLInputElement>('input[name="l"]')?.value.trim() ?? '',
+  };
+  return (
+    <ListingBrowser
+      kind={d.kind || 'job'}
+      fixed={fixed}
+      showSearch={d.search !== '0'}
+      typed={typed}
+    />
+  );
+}

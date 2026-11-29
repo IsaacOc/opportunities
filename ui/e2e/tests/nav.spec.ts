@@ -43,6 +43,9 @@ test.describe('site header', () => {
     test.skip((viewport?.width ?? 0) < 1024, 'desktop only');
     await mockBackends(page);
     await page.addInitScript(() => localStorage.setItem('stawi.authed', '1'));
+    // Only the inline head script may act: the app (which would verify the
+    // session and clear the flag) does not load.
+    await page.route('**/app/assets/**', (r) => r.abort());
     await page.goto('/jobs/');
     const nav = page.getByRole('banner').getByRole('navigation', { name: 'Main' });
     await expect(nav.getByRole('link', { name: 'My shortlist' })).toHaveAttribute('href', '/dashboard/');

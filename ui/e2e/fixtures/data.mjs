@@ -224,35 +224,50 @@ export function feed(params) {
 }
 
 /** GET /api/search (used by /jobs/ and the sitemap generator). */
-// Keyset cursors are opaque to clients; the fixture encodes a position so a
-// client that computes offsets (or sends `offset`) gets the wrong page.
-const encodeCursor = (n) => Buffer.from(`k:${n}`).toString('base64url');
-function decodeCursor(c) {
-  if (!c) return 0;
-  const m = Buffer.from(c, 'base64url').toString().match(/^k:(\d+)$/);
-  if (!m) throw new Error('invalid cursor');
-  return Number(m[1]);
-}
+/** Non-job listings, one per kind that has fixtures (the others are empty). */
+export const OTHER_KIND_RESULTS = {
+  scholarship: [
+    job({
+      kind: 'scholarship',
+      slug: SCHOLARSHIP_SLUG,
+      title: 'DAAD Masters Scholarship 2027',
+      company: 'DAAD',
+      location_text: 'Germany',
+      country: 'DE',
+      employment_type: '',
+      deadline: iso(NOW + 40 * DAY),
+    }),
+  ],
+};
 
-/** Listings per page in fixture searches (small, so paging is exercised). */
-export const FIXTURE_PAGE = 2;
+const FILTERS = ['country', 'employment_type', 'remote_type', 'seniority', 'category'];
 
+/** GET /api/categories: every category with live listings, per kind (PR #232 shape). */
+export const CATEGORIES = [
+  { key: 'programming', label: 'Programming', count: 3, kinds: { job: 3 } },
+  { key: 'finance', label: 'Finance & Accounting', count: 2, kinds: { job: 2 } },
+  { key: 'education', label: 'Education', count: 5, kinds: { job: 1, scholarship: 4 } },
+];
+
+/** GET /api/search: kind, q and the equality filters, offset paging. */
 export function search(params) {
-  const limit = Math.min(Number(params.get('limit') ?? 20), FIXTURE_PAGE);
-  const start = decodeCursor(params.get('cursor') ?? '');
-  const kind = params.get('kind');
-  const all = [...JOBS, ...OTHER_KINDS].filter(
-    (j) => matches(j, params.get('q') ?? '') && (!kind || (j.kind ?? 'job') === kind)
-  );
-  const page = all.slice(start, start + limit);
-  const next = start + page.length;
+  const limit = Number(params.get('limit') ?? 20);
+  const offset = Number(params.get('cursor') ?? params.get('offset') ?? 0);
+  const kind = params.get('kind') || 'job';
+  const pool = kind === 'job' ? JOBS : OTHER_KIND_RESULTS[kind] ?? [];
+  const all = pool
+    .filter((j) => matches(j, params.get('q') ?? ''))
+    .filter((j) => FILTERS.every((f) => !params.get(f) || String(j[f] ?? '').toLowerCase() === params.get(f).toLowerCase()));
+  const page = all.slice(offset, offset + limit);
+  const next = offset + page.length;
   return {
     query: params.get('q') ?? '',
     results: page,
-    facets: feed(params).facets,
+    facets: kind === 'job' ? feed(params).facets : { category: [], country: [], employment_type: [], remote_type: [], seniority: [] },
     total: all.length,
     limit,
-    sort: 'recent',
+    offset,
+    sort: params.get('sort') ?? 'recent',
     has_more: next < all.length,
     cursor_next: next < all.length ? encodeCursor(next) : '',
   };
@@ -303,10 +318,7 @@ export function route(pathname, params) {
     }
   }
   if (p === '/api/stats') return { status: 200, body: stats() };
-  if (p === '/api/categories') return { status: 200, body: categories(params) };
-  if ((m = p.match(/^\/api\/categories\/([^/]+)\/(?:opportunities|jobs)$/))) {
-    return { status: 200, body: categoryListings(decodeURIComponent(m[1]), params) };
-  }
+  if (p === '/api/categories') return { status: 200, body: { categories: CATEGORIES } };
   if (p === '/api/opportunities/latest' || p === '/api/jobs/latest') return { status: 200, body: latest() };
   if ((m = p.match(/^\/api\/(?:opportunities|jobs)\/([^/]+)\/related$/))) {
     return { status: 200, body: related(decodeURIComponent(m[1])) };

@@ -42,6 +42,61 @@
     @apply rounded text-inverse-on-2 underline-offset-[3px] hover:text-inverse-on hover:underline;
   }
 
+  /* ── Search bar (Shamba: two labelled fields in a mist well) ── */
+  .search-bar {
+    @apply flex flex-col gap-1 rounded-leaf bg-surface-muted p-2 sm:flex-row sm:items-stretch;
+  }
+  .search-field {
+    @apply flex min-w-0 flex-1 flex-col justify-center rounded-lg px-4 py-2 focus-within:bg-surface;
+  }
+  .search-field + .search-field {
+    @apply border-t border-muted sm:border-l sm:border-t-0;
+  }
+  .search-field label {
+    @apply text-xs font-semibold text-secondary;
+  }
+  .search-field:focus-within label {
+    @apply text-brand-ink;
+  }
+  .search-field input {
+    @apply w-full min-w-0 border-0 bg-transparent p-0 text-base text-main placeholder:text-secondary focus:outline-none focus:ring-0;
+    min-height: 1.75rem !important; /* the field box is the tap target */
+  }
+  .search-field input::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+  }
+  .search-submit {
+    @apply min-h-[52px] sm:min-h-[56px];
+  }
+  .search-bar:focus-within {
+    box-shadow: 0 0 0 3px rgb(var(--sw-brand) / 0.25);
+  }
+
+  .search-bar-on-brand {
+    @apply bg-surface shadow-lift;
+  }
+  .search-bar-on-brand .search-field:focus-within {
+    @apply bg-surface-muted;
+  }
+
+  /* ── How it works: a stem with leaf dots (Shamba) ──────────── */
+  .stages {
+    @apply relative grid gap-7;
+  }
+  .stages::before {
+    content: '';
+    @apply absolute bottom-3 left-[21px] top-3 w-0.5 bg-brand;
+  }
+  .stages > li {
+    @apply relative grid grid-cols-[44px_1fr] gap-5;
+  }
+  .stage-dot {
+    @apply grid h-11 w-11 place-items-center rounded-leaf-sm bg-surface text-brand-ink ring-2 ring-inset ring-brand;
+  }
+  .stage-dot svg {
+    @apply h-[22px] w-[22px];
+  }
+
   /* ── FAQ accordion (stawi.org) ─────────────────────────────── */
   .faq {
     @apply border-t border-muted;

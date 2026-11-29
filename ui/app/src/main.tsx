@@ -15,9 +15,8 @@ type Island = {
 const islands: Island[] = [
   { id: 'mount-account', component: () => import('@/components/AccountIsland') },
   { id: 'mount-home-redirect', component: () => import('@/components/HomeRedirect') },
-  { id: 'mount-home-cta', component: () => import('@/components/HomeCta') },
   { id: 'mount-home-live-jobs', component: () => import('@/components/HomeLiveJobs') },
-  { id: 'mount-home-stats', component: () => import('@/components/HomeStatsBand') },
+  { id: 'mount-home-countries', component: () => import('@/components/HomeCountries') },
   { id: 'mount-pricing-login', component: () => import('@/components/PricingLoginCta') },
   // All five opportunity kinds share the same React island; the kind is
   // derived from window.location.pathname inside OpportunityDetail.
@@ -26,13 +25,11 @@ const islands: Island[] = [
   { id: 'mount-tender-detail', component: () => import('@/components/OpportunityDetail') },
   { id: 'mount-deal-detail', component: () => import('@/components/OpportunityDetail') },
   { id: 'mount-funding-detail', component: () => import('@/components/OpportunityDetail') },
-  { id: 'mount-search', component: () => import('@/components/Search') },
-  { id: 'mount-job-list', component: () => import('@/components/JobList') },
-  { id: 'mount-locale-shard', component: () => import('@/components/LocaleShard') },
-  { id: 'mount-category-index', component: () => import('@/components/CategoryIndex') },
-  { id: 'mount-category-page', component: () => import('@/components/CategoryPage') },
   { id: 'mount-dashboard', component: () => import('@/pages/Dashboard') },
   { id: 'mount-onboarding', component: () => import('@/pages/Onboarding') },
+  { id: 'mount-category-directory', component: () => import('@/components/CategoryDirectory') },
+  // Every list page (jobs, search, country, category, other listing types).
+  { id: 'mount-listing', component: () => import('@/components/listing/ListingBrowser') },
   { id: 'mount-auth-callback', component: () => import('@/components/AuthCallback') },
   { id: 'mount-login', component: () => import('@/components/LoginRedirect') },
   { id: 'mount-scroll-top', component: () => import('@/components/common/ScrollToTop') },

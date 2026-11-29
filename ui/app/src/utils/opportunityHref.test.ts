@@ -21,6 +21,25 @@ describe('opportunityHref', () => {
 
   it('encodes the slug and needs one', () => {
     expect(opportunityHref('job', 'it-officer-andamp;-x')).toBe('/jobs/it-officer-andamp%3B-x/');
+  });
+
+  it.each([
+    ['scholarship', '/scholarships/x/'],
+    ['tender', '/tenders/x/'],
+    ['deal', '/deals/x/'],
+    ['funding', '/funding/x/'],
+    ['SCHOLARSHIP', '/scholarships/x/'],
+  ])('links %s to its own list path', (kind, href) => {
+    expect(opportunityHref(kind, 'x')).toBe(href);
+    expect(isLinkedKind(kind)).toBe(true);
+  });
+
+  it('gives an unknown kind no link', () => {
+    expect(opportunityHref('raffle', 'x')).toBeUndefined();
+    expect(isLinkedKind('raffle')).toBe(false);
+  });
+
+  it('gives no link without a slug', () => {
     expect(opportunityHref('job', '')).toBeUndefined();
     expect(opportunityHref('job', undefined)).toBeUndefined();
   });

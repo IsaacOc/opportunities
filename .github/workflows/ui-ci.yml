@@ -125,12 +125,12 @@ jobs:
           retention-days: 7
 
       # Mobile Lighthouse (simulated slow 4G) on home, /jobs/ and a job page
-      # against the built site with the fixture API. Report-only until the
-      # public pages are under budget (LCP <= 2.5s, CLS <= 0.1, perf >= 90).
+      # against the built site with the fixture API: perf >= 90, LCP <= 2.5s,
+      # CLS <= 0.1, job-page JS <= 200 KB. The job page's LCP gates once it is
+      # server-rendered (see NOT_YET_GATING in lighthouse/run.mjs).
       - name: Lighthouse budgets
         env:
           CHROME: /usr/bin/google-chrome
-          LH_REPORT_ONLY: '1'
         run: |
           cd ui/e2e
           node lighthouse/run.mjs

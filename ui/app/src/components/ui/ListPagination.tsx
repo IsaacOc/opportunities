@@ -1,8 +1,9 @@
 /**
- * Offset-based list pagination with First / Prev / numbered pages / Next / Last.
- * Designed for catalog browse (All jobs) where total is known.
+ * Numbered pagination for crawlable lists. Every page is a real link
+ * (?page=N) so crawlers and "open in new tab" work; a normal click is
+ * handled in place. Phones get Previous / "Page 2 of 9" / Next.
  */
-
+import type { MouseEvent } from 'react';
 import clsx from 'clsx';
 
 export interface ListPaginationProps {
@@ -11,9 +12,19 @@ export interface ListPaginationProps {
   pageSize: number;
   total: number;
   onPageChange: (page: number) => void;
+  /** URL for a page; defaults to the current URL with ?page=N. */
+  hrefFor?: (page: number) => string;
   className?: string;
-  /** Max numbered buttons to show (default 5). */
+  /** Max numbered links on wide screens (default 5). */
   maxButtons?: number;
+}
+
+export function pageHref(page: number): string {
+  if (typeof window === 'undefined') return `?page=${page}`;
+  const url = new URL(window.location.href);
+  if (page <= 1) url.searchParams.delete('page');
+  else url.searchParams.set('page', String(page));
+  return url.pathname + url.search;
 }
 
 export function ListPagination({
@@ -21,90 +32,70 @@ export function ListPagination({
   pageSize,
   total,
   onPageChange,
+  hrefFor = pageHref,
   className,
   maxButtons = 5,
 }: ListPaginationProps) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(Math.max(1, page), totalPages);
-  const from = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
-  const to = Math.min(safePage * pageSize, total);
-
+  if (total === 0 || totalPages <= 1) return null;
   const pages = pageWindow(safePage, totalPages, maxButtons);
 
-  if (total === 0) return null;
+  const go = (p: number) => (e: MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    onPageChange(p);
+  };
 
   return (
     <nav
-      className={clsx(
-        'flex flex-col gap-3 border-t border-muted pt-4 sm:flex-row sm:items-center sm:justify-between',
-        className
-      )}
+      className={clsx('flex items-center justify-between gap-3', className)}
       aria-label="Pagination"
     >
-      <p className="text-sm text-secondary tabular-nums">
-        Showing <span className="font-medium text-main">{from}</span>–
-        <span className="font-medium text-main">{to}</span> of{' '}
-        <span className="font-medium text-main">{total.toLocaleString()}</span>
+      <PageLink
+        label="Previous"
+        ariaLabel="Previous page"
+        href={hrefFor(safePage - 1)}
+        disabled={safePage <= 1}
+        onClick={go(safePage - 1)}
+      />
+      <p className="text-sm tabular-nums text-secondary sm:hidden">
+        Page <span className="font-semibold text-main">{safePage}</span> of{' '}
+        <span className="font-semibold text-main">{totalPages.toLocaleString()}</span>
       </p>
-
-      <div className="flex flex-wrap items-center gap-1.5">
-        <PageBtn
-          label="First"
-          disabled={safePage <= 1}
-          onClick={() => {
-            if (safePage > 1) onPageChange(1);
-          }}
-          ariaLabel="First page"
-        />
-        <PageBtn
-          label="Previous"
-          disabled={safePage <= 1}
-          onClick={() => {
-            if (safePage > 1) onPageChange(safePage - 1);
-          }}
-          ariaLabel="Previous page"
-        />
-
+      <ul className="hidden items-center gap-1.5 sm:flex">
         {(pages[0] ?? 1) > 1 && <Ellipsis />}
         {pages.map((p) => (
-          <PageBtn
-            key={p}
-            label={String(p)}
-            active={p === safePage}
-            onClick={() => {
-              if (p !== safePage) onPageChange(p);
-            }}
-            ariaLabel={`Page ${p}`}
-            ariaCurrent={p === safePage ? 'page' : undefined}
-          />
+          <li key={p}>
+            <a
+              href={hrefFor(p)}
+              onClick={go(p)}
+              aria-label={`Page ${p}`}
+              aria-current={p === safePage ? 'page' : undefined}
+              className={clsx(
+                'inline-flex h-11 min-w-[44px] items-center justify-center rounded-full px-3 text-sm font-semibold tabular-nums transition-colors',
+                p === safePage ? 'bg-main text-page' : 'text-main hover:bg-surface-muted'
+              )}
+            >
+              {p}
+            </a>
+          </li>
         ))}
         {(pages[pages.length - 1] ?? 0) < totalPages && <Ellipsis />}
-
-        <PageBtn
-          label="Next"
-          disabled={safePage >= totalPages}
-          onClick={() => {
-            if (safePage < totalPages) onPageChange(safePage + 1);
-          }}
-          ariaLabel="Next page"
-        />
-        <PageBtn
-          label="Last"
-          disabled={safePage >= totalPages}
-          onClick={() => {
-            if (safePage < totalPages) onPageChange(totalPages);
-          }}
-          ariaLabel="Last page"
-        />
-      </div>
+      </ul>
+      <PageLink
+        label="Next"
+        ariaLabel="Next page"
+        href={hrefFor(safePage + 1)}
+        disabled={safePage >= totalPages}
+        onClick={go(safePage + 1)}
+      />
     </nav>
   );
 }
 
 function pageWindow(page: number, totalPages: number, maxButtons: number): number[] {
-  if (totalPages <= maxButtons) {
-    return Array.from({ length: totalPages }, (_, i) => i + 1);
-  }
+  if (totalPages <= maxButtons) return Array.from({ length: totalPages }, (_, i) => i + 1);
   const half = Math.floor(maxButtons / 2);
   let start = Math.max(1, page - half);
   let end = start + maxButtons - 1;
@@ -117,43 +108,35 @@ function pageWindow(page: number, totalPages: number, maxButtons: number): numbe
 
 function Ellipsis() {
   return (
-    <span className="px-1 text-sm text-secondary" aria-hidden="true">
+    <li className="px-1 text-sm text-secondary" aria-hidden="true">
       …
-    </span>
+    </li>
   );
 }
 
-function PageBtn({
+function PageLink({
   label,
-  onClick,
-  disabled,
-  active,
   ariaLabel,
-  ariaCurrent,
+  href,
+  disabled,
+  onClick,
 }: {
   label: string;
-  onClick: () => void;
-  disabled?: boolean;
-  active?: boolean;
   ariaLabel: string;
-  ariaCurrent?: 'page';
+  href: string;
+  disabled: boolean;
+  onClick: (e: MouseEvent<HTMLAnchorElement>) => void;
 }) {
+  if (disabled) {
+    return (
+      <span className="btn-secondary btn-sm invisible" aria-hidden="true">
+        {label}
+      </span>
+    );
+  }
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-label={ariaLabel}
-      aria-current={ariaCurrent}
-      className={clsx(
-        'inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg px-2.5 text-sm font-medium transition-colors',
-        active
-          ? 'bg-brand text-white'
-          : 'border border-muted bg-surface text-main hover:bg-surface-hover',
-        disabled && 'cursor-not-allowed opacity-40 hover:bg-surface'
-      )}
-    >
+    <a href={href} onClick={onClick} aria-label={ariaLabel} className="btn-secondary btn-sm">
       {label}
-    </button>
+    </a>
   );
 }

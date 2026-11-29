@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
-import { JOBS, MISSING_SLUG } from '../fixtures/data.mjs';
+import { JOBS, MISSING_SLUG, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs';
 
 // Accessibility gate: zero serious or critical axe violations (WCAG 2.2 A/AA
 // rules) on the key pages, at both widths and in both themes, because the
@@ -16,6 +16,10 @@ const PAGES = [
   '/search/?q=zzqxqzzqx',
   '/search/?country=KE',
   '/categories/',
+  '/categories/programming/',
+  '/scholarships/',
+  `/scholarships/${SCHOLARSHIP_SLUG}/`,
+  '/tenders/',
   '/l/ke/',
   '/pricing/',
   '/faq/',

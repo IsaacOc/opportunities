@@ -1,27 +1,15 @@
-/**
- * Related / similar opportunities under a listing detail body.
- */
-
+/** Similar listings under a detail page, in the same row style as every list. */
 import { useQuery } from '@tanstack/react-query';
 import { fetchRelated } from '@/api/related';
 import type { OpportunitySnapshot } from '@/types/snapshot';
-import type { SearchResult } from '@/types/search';
-import { getTypeMeta } from '@/constants/opportunityTypes';
-import { Icon } from '@/components/ui/Icon';
-import { DeadlineDate } from '@/components/ui/DeadlineDate';
+import { JobRow } from '@/components/JobRow';
+import { SkeletonRows } from '@/components/ui/States';
 import { opportunityHref } from '@/utils/opportunityHref';
-import { remoteTypeLabel } from '@/utils/labels';
-
-function locationLine(r: SearchResult): string {
-  if (r.location_text) return r.location_text;
-  if (r.country) return r.country;
-  if (r.remote_type && r.remote_type !== 'onsite') return r.remote_type;
-  return '';
-}
+import { kindMeta } from '@design/kinds';
 
 export function RelatedOpportunities({
   snap,
-  limit = 8,
+  limit = 6,
 }: {
   snap: OpportunitySnapshot;
   limit?: number;
@@ -32,79 +20,28 @@ export function RelatedOpportunities({
     staleTime: 5 * 60_000,
     enabled: !!snap.slug,
   });
+  const meta = kindMeta(snap.kind);
+  const heading = `Similar ${meta.label.toLowerCase()}`;
+  const items = (q.data ?? []).filter((r) => opportunityHref(r.kind, r.slug)).slice(0, limit);
 
-  // Only kinds with a public detail page get a card (the others redirect to search).
-  const items = (q.data ?? []).filter((r) => opportunityHref(r.kind, r.slug));
   if (q.isLoading) {
     return (
-      <section className="mt-14 border-t border-muted pt-10" aria-busy="true">
-        <h2 className="text-lg font-semibold text-main">Similar opportunities</h2>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-24 animate-pulse rounded-xl bg-surface-muted" />
-          ))}
-        </div>
+      <section className="mt-16 border-t border-muted pt-10" aria-label={heading}>
+        <h2 className="text-2xl">{heading}</h2>
+        <SkeletonRows count={3} label={`Loading ${heading.toLowerCase()}`} />
       </section>
     );
   }
   if (!items.length) return null;
-
-  const label = snap.kind === 'job' || !snap.kind ? 'Similar jobs' : 'Related opportunities';
-
   return (
-    <section className="mt-14 border-t border-muted pt-10" aria-labelledby="related-heading">
-      <div className="flex items-end justify-between gap-3">
-        <div>
-          <h2 id="related-heading" className="text-lg font-semibold text-main">
-            {label}
-          </h2>
-          <p className="mt-1 text-sm text-secondary">
-            Based on this listing’s role, type, and market.
-          </p>
-        </div>
-      </div>
-      <ul className="mt-5 grid gap-3 sm:grid-cols-2">
-        {items.map((r) => {
-          const meta = r.kind ? getTypeMeta(r.kind) : null;
-          return (
-            <li key={r.slug}>
-              <a
-                href={opportunityHref(r.kind, r.slug)}
-                className="group flex h-full flex-col rounded-xl border border-muted bg-surface p-4 shadow-sm transition hover:border-brand/50 hover:shadow-md"
-              >
-                <div className="flex items-start gap-2">
-                  <div className="min-w-0 flex-1">
-                    <p className="line-clamp-2 text-sm font-semibold text-main group-hover:text-brand-ink">
-                      {r.title}
-                    </p>
-                    <p className="mt-1 truncate text-xs text-secondary">
-                      {r.company || r.issuing_entity || ''}
-                    </p>
-                  </div>
-                  {meta && (
-                    <span className="shrink-0 rounded-full bg-surface-muted p-1.5 text-secondary">
-                      <Icon name={meta.iconName} size={12} />
-                    </span>
-                  )}
-                </div>
-                <div className="mt-3 flex flex-wrap gap-x-2 gap-y-1 text-xs text-secondary">
-                  {locationLine(r) && <span>{locationLine(r)}</span>}
-                  {r.remote_type && r.remote_type !== 'onsite' && (
-                    <span className="rounded-full bg-surface-muted px-1.5 py-0.5">
-                      {remoteTypeLabel(r.remote_type)}
-                    </span>
-                  )}
-                  <DeadlineDate
-                    deadline={r.deadline}
-                    posted_at={r.posted_at}
-                    kind={r.kind}
-                    variant="short"
-                  />
-                </div>
-              </a>
-            </li>
-          );
-        })}
+    <section className="mt-16 border-t border-muted pt-10" aria-labelledby="related-heading">
+      <h2 id="related-heading" className="text-2xl">
+        {heading}
+      </h2>
+      <ul className="mt-2">
+        {items.map((r) => (
+          <JobRow key={r.slug} result={r} showKind={r.kind !== snap.kind} />
+        ))}
       </ul>
     </section>
   );

@@ -2,64 +2,62 @@
   Pricing cards — two paid tiers only. Mirrors ui/app/src/utils/plans.ts.
   USD defaults; optional /billing/plans fetch localizes currency labels.
 */}}
-<div class="mx-auto grid max-w-4xl grid-cols-2 gap-4 sm:gap-6">
-
-  <article class="flex flex-col rounded-2xl border border-muted bg-surface p-5 shadow-sm sm:p-8" data-plan="starter">
-    <header class="pb-5">
-      <h3 class="text-sm font-semibold uppercase tracking-wider text-secondary">Starter</h3>
-      <p class="mt-4 flex flex-wrap items-baseline gap-x-1" data-role="price">
-        <span class="text-3xl font-bold tracking-tight text-main sm:text-4xl" data-role="amount">US$10</span>
-        <span class="text-sm text-secondary">/month</span>
-      </p>
-      <p class="mt-1 hidden text-xs text-secondary" data-role="usd-note"></p>
-    </header>
-    <ul class="flex-1 space-y-2 border-t border-muted pt-5 text-sm text-secondary" role="list">
-      {{ range slice
-        "Up to 5 matches / week"
-        "Email digests"
-        "Match scores + apply links"
-      }}
-      <li class="flex items-start gap-2.5">
-        <svg class="mt-0.5 h-4 w-4 shrink-0 text-brand-ink" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
-        <span>{{ . }}</span>
-      </li>
-      {{ end }}
+{{- $free := hugo.Data.free_tier -}}
+{{- define "partials/inline/plan-feature.html" -}}
+<li class="flex items-start gap-2.5">
+  <svg class="mt-1 h-4 w-4 shrink-0 text-brand-ink" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+  <span>{{ . }}</span>
+</li>
+{{- end -}}
+<div class="grid gap-4 md:grid-cols-3 md:gap-5">
+  <article class="flex flex-col rounded-xl border border-muted bg-surface p-6 sm:p-7" data-plan="free">
+    <h2 class="text-xl">Free</h2>
+    <p class="mt-3 flex items-baseline gap-1"><span class="text-4xl font-bold text-main">US$0</span></p>
+    <p class="mt-2 text-sm text-secondary">For browsing and a taste of matching.</p>
+    <ul class="mt-6 flex-1 space-y-2.5 border-t border-muted pt-6 text-[0.9375rem]" role="list">
+      {{ partial "inline/plan-feature.html" "Browse, search and apply to every listing" }}
+      {{ partial "inline/plan-feature.html" (printf "Your top %d matches in full; the rest previewed" (int $free.visibleMatches)) }}
+      {{ partial "inline/plan-feature.html" (printf "New-match alerts %d hours after members" (int $free.alertDelayHours)) }}
+      {{ partial "inline/plan-feature.html" (printf "Save up to %d jobs" (int $free.savedJobsLimit)) }}
     </ul>
-    <a href="/onboarding/?plan=starter" data-login-cta data-plan="starter"
-       class="btn-secondary mt-8 block">
-      Get Starter
-    </a>
+    <a href="/login/?next=/onboarding/" class="btn-secondary btn-block mt-8">Create a free profile</a>
   </article>
 
-  <article class="relative flex flex-col rounded-2xl border-2 border-brand bg-surface p-5 shadow-md sm:p-8" data-plan="managed">
-    <header class="pb-5">
-      <h3 class="text-sm font-semibold uppercase tracking-wider text-secondary">Managed</h3>
-      <p class="mt-4 flex flex-wrap items-baseline gap-x-1" data-role="price">
-        <span class="text-3xl font-bold tracking-tight text-main sm:text-4xl" data-role="amount">US$200</span>
-        <span class="text-sm text-secondary">/month</span>
-      </p>
-      <p class="mt-1 hidden text-xs text-secondary" data-role="usd-note"></p>
-    </header>
-    <ul class="flex-1 space-y-2 border-t border-muted pt-5 text-sm text-secondary" role="list">
-      {{ range slice
-        "Unlimited matches"
-        "Priority alerts"
-        "Email digests"
-      }}
-      <li class="flex items-start gap-2.5">
-        <svg class="mt-0.5 h-4 w-4 shrink-0 text-brand-ink" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
-        <span>{{ . }}</span>
-      </li>
-      {{ end }}
+  <article class="flex flex-col rounded-xl border border-muted bg-surface p-6 sm:p-7" data-plan="starter">
+    <h2 class="text-xl">Starter</h2>
+    <p class="mt-3 flex flex-wrap items-baseline gap-x-1" data-role="price">
+      <span class="text-4xl font-bold text-main" data-role="amount">US$10</span>
+      <span class="text-sm text-secondary">/month</span>
+    </p>
+    <p class="mt-1 hidden text-sm text-secondary" data-role="usd-note"></p>
+    <p class="mt-2 text-sm text-secondary">Every match, as soon as it lands.</p>
+    <ul class="mt-6 flex-1 space-y-2.5 border-t border-muted pt-6 text-[0.9375rem]" role="list">
+      {{ partial "inline/plan-feature.html" "Every match in full, with a reason for each" }}
+      {{ partial "inline/plan-feature.html" "Alerts the morning a match appears" }}
+      {{ partial "inline/plan-feature.html" "One-tap apply links and fit scores" }}
+      {{ partial "inline/plan-feature.html" "Unlimited saved jobs" }}
     </ul>
-    <a href="/onboarding/?plan=managed" data-login-cta data-plan="managed"
-       class="btn-primary mt-8 block">
-      Get Managed
-    </a>
+    <a href="/onboarding/?plan=starter" data-login-cta data-plan="starter" class="btn-primary btn-block mt-8">Choose Starter</a>
+  </article>
+
+  <article class="flex flex-col rounded-xl bg-brand-soft p-6 sm:p-7" data-plan="managed">
+    <h2 class="text-xl">Managed</h2>
+    <p class="mt-3 flex flex-wrap items-baseline gap-x-1" data-role="price">
+      <span class="text-4xl font-bold text-main" data-role="amount">US$200</span>
+      <span class="text-sm text-secondary">/month</span>
+    </p>
+    <p class="mt-1 hidden text-sm text-secondary" data-role="usd-note"></p>
+    <p class="mt-2 text-sm text-secondary">A person works your search with you.</p>
+    <ul class="mt-6 flex-1 space-y-2.5 border-t border-brand/20 pt-6 text-[0.9375rem]" role="list">
+      {{ partial "inline/plan-feature.html" "Everything in Starter" }}
+      {{ partial "inline/plan-feature.html" "Unlimited discovery and priority alerts" }}
+      {{ partial "inline/plan-feature.html" "A dedicated agent for applications" }}
+    </ul>
+    <a href="/onboarding/?plan=managed" data-login-cta data-plan="managed" class="btn-secondary btn-block mt-8">Choose Managed</a>
   </article>
 </div>
 
-<p id="pricing-provider-hint" class="mx-auto mt-6 max-w-4xl text-center text-sm text-secondary"></p>
+<p id="pricing-provider-hint" class="mt-6 text-sm text-secondary"></p>
 
 <script>
 (function () {
