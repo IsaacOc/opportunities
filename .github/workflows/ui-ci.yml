@@ -178,12 +178,16 @@ jobs:
           name: site
           path: ui/public
 
-      - name: Install e2e dependencies
+      # The Pages Functions server-render list pages with the app's own
+      # components, so wrangler needs the app's dependencies to bundle them.
+      - name: Install e2e and app dependencies
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         run: |
           cd ui/e2e
           npm ci
+          cd ../app
+          npm ci --ignore-scripts
 
       - name: Compare screenshots
         env:
