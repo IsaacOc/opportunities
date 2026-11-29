@@ -21,7 +21,7 @@ ranges, or the accuracy of listings sourced from employers.
 ## Your account
 
 You're responsible for keeping your account credentials secure. Notify
-us immediately at [jobs@stawi.org](mailto:jobs@stawi.org) if you
+us immediately at [hello@stawicv.com](mailto:hello@stawicv.com) if you
 suspect your account has been compromised.
 
 You must be at least 16 years old to create an account, or the minimum
@@ -41,11 +41,13 @@ We may suspend or terminate accounts that violate these rules.
 ## Subscriptions
 
 - Free accounts remain free, with no hidden charges.
-- Premium subscriptions are billed monthly in advance through our
-  payment partner. The first-month promotional price ($2.95) renews at
-  the standard monthly price ($14.95) unless cancelled.
-- Cancel any time from your dashboard. You keep Premium access until the
-  end of the current billing period; we do not pro-rate refunds.
+- Paid plans are one-month passes, paid in advance through our payment
+  partner. A pass does not renew automatically and we never charge you
+  again unless you buy another month.
+- You can buy the next month in the last 7 days of a pass; it starts
+  when the current pass ends. We email a reminder before a pass ends,
+  which you can turn off from your dashboard. You keep access until the
+  end of the pass you paid for; we do not pro-rate refunds.
 
 ## Intellectual property
 
@@ -79,4 +81,4 @@ acceptance.
 
 ## Contact
 
-[jobs@stawi.org](mailto:jobs@stawi.org).
+[hello@stawicv.com](mailto:hello@stawicv.com).

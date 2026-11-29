@@ -22,11 +22,13 @@ export function stageLabel(stage: string): string {
 }
 
 export function sourceLabel(source: string): string {
+  // apps/ats models: SourceManual, SourceUpload, SourceStawiMatch, SourceApplyForm, SourceAgent.
   const map: Record<string, string> = {
-    talent: "Suggested match",
     manual: "Added by you",
-    board: "Applied on the job board",
-    apply: "Applied",
+    upload: "Added from a CV upload",
+    stawi_match: "Suggested match",
+    apply_form: "Applied on the job board",
+    agent: "Added by an agent",
   };
   return map[source] || (source ? source.charAt(0).toUpperCase() + source.slice(1) : "");
 }

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
-import { JOBS, MISSING_SLUG, NOW } from '../fixtures/data.mjs';
+import { JOBS, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs';
 
 // Visual regression for the key public pages at 390 and 1440 (the two
 // projects), light and dark. Runs only inside the pinned Playwright image
@@ -16,6 +16,10 @@ export const VISUAL_PAGES: Record<string, string> = {
   search: '/search/?q=nurse',
   'search-empty': '/search/?q=zzqxqzzqx',
   categories: '/categories/',
+  category: '/categories/programming/',
+  scholarships: '/scholarships/',
+  'scholarship-detail': `/scholarships/${SCHOLARSHIP_SLUG}/`,
+  'tenders-empty': '/tenders/',
   country: '/l/ke/',
   pricing: '/pricing/',
   faq: '/faq/',
@@ -34,6 +38,9 @@ for (const scheme of ['light', 'dark'] as const) {
         await page.goto(path);
         await page.waitForLoadState('networkidle');
         await page.evaluate(() => document.fonts.ready);
+        // Nothing may push the page wider than the phone (a full-page shot would hide it).
+        const vw = page.viewportSize()?.width ?? 0;
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vw);
         await expect(page).toHaveScreenshot(`${name}--${scheme}.png`, { fullPage: true });
       });
     }

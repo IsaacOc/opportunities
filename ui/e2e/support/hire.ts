@@ -1,8 +1,8 @@
 import type { Page, Route } from '@playwright/test';
 import { API } from './mock';
 
-type Job = { id: string; title: string; description: string; location: string; status: string; visibility: string; opportunity_id?: string };
-type App = { id: string; job_id: string; profile_id: string; stage: string; source: string; status: string; summary?: string };
+type Job = { id: string; title: string; description: string; location: string; status: string; visibility: string; opportunity_id?: string; employer_name?: string };
+type App = { id: string; job_id: string; profile_id: string; stage: string; source: string; status: string; summary?: string; cover_note?: string; consent_at?: string; employer_name?: string };
 
 /**
  * protojson as the real server writes it: lowerCamelCase keys, zero values
@@ -62,6 +62,7 @@ export function hireBackend(
         title: String(b.title),
         description: String(b.description ?? ''),
         location: String(b.location ?? ''),
+        employer_name: String(b.employer_name ?? ''),
         status: 'open',
         visibility: 'private',
       };
@@ -70,7 +71,8 @@ export function hireBackend(
     },
     PublishJob: (b) => {
       const j = jobs.find((x) => x.id === b.id)!;
-      return { job: Object.assign(j, { visibility: 'published', opportunity_id: `opp_ats_${j.id}`, status: j.status === 'draft' ? 'open' : j.status }) };
+      // The listing id is the job id (apps/ats #262).
+      return { job: Object.assign(j, { visibility: 'published', opportunity_id: j.id, status: j.status === 'draft' ? 'open' : j.status }) };
     },
     UnpublishJob: (b) => ({ job: Object.assign(jobs.find((j) => j.id === b.id)!, { visibility: 'private' }) }),
     // Closing also takes the job off the board (apps/ats CloseJob).

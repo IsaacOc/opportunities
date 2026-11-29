@@ -138,7 +138,6 @@ function lastCardSlug(messages: OpportunityChatMessage[]): string | undefined {
 export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
   const { state, hasSession, login } = useAuth();
   const profileQ = useCandidateProfile();
-  const [openMobile, setOpenMobile] = useState(false);
   const [messages, setMessages] = useState<OpportunityChatMessage[]>([]);
   const [fields, setFields] = useState<OnboardingChatFields>({});
   const [input, setInput] = useState('');
@@ -377,8 +376,8 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
       <div className="flex shrink-0 flex-col items-center gap-2 px-5 pb-3 pt-5">
         <PetalMark />
         <p className="max-w-[17.5rem] text-center text-xs leading-relaxed text-secondary">
-          AI guidance is optional. Your conversation helps personalize matching and does not replace
-          applying on the listing.
+          Ask what the job involves, whether you fit, or how to apply. Answers come from the listing
+          and your profile.
         </p>
       </div>
 
@@ -508,46 +507,6 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
     </div>
   );
 
-  return (
-    <>
-      {/* Desktop rail */}
-      <aside className="hidden xl:flex xl:h-[min(100vh-6rem,720px)] xl:w-[22rem] xl:shrink-0 xl:flex-col xl:overflow-hidden xl:rounded-2xl xl:border xl:border-muted xl:bg-surface xl:shadow-sm">
-        {panel}
-      </aside>
-
-      {/* Mobile FAB + drawer */}
-      <div className="xl:hidden">
-        <button
-          type="button"
-          onClick={() => setOpenMobile(true)}
-          className="fixed bottom-5 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-brand text-white shadow-lg"
-          aria-label="Open job assistant"
-        >
-          <PetalMark />
-        </button>
-        {openMobile && (
-          <div className="fixed inset-0 z-50 flex flex-col bg-black/40" role="dialog" aria-modal>
-            <button
-              type="button"
-              className="min-h-[20%] flex-1"
-              aria-label="Close"
-              onClick={() => setOpenMobile(false)}
-            />
-            <div className="flex h-[80vh] flex-col overflow-hidden rounded-t-2xl bg-surface shadow-xl">
-              <div className="flex justify-end px-3 pt-2">
-                <button
-                  type="button"
-                  className="rounded-full px-3 py-1 text-sm text-secondary"
-                  onClick={() => setOpenMobile(false)}
-                >
-                  Close
-                </button>
-              </div>
-              <div className="min-h-0 flex-1">{panel}</div>
-            </div>
-          </div>
-        )}
-      </div>
-    </>
-  );
+  // Rendered inside the job page's "Ask about this job" sheet.
+  return panel;
 }

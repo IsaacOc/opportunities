@@ -199,6 +199,16 @@ function JobPipeline({ job }: { job: Job }) {
                       {stageLabel(a.stage)}
                     </span>
                   </div>
+                  {a.cover_note && (
+                    <blockquote className="mt-2 border-l-2 border-brand pl-3 text-secondary" data-testid="cover-note">
+                      {a.cover_note}
+                    </blockquote>
+                  )}
+                  {a.consent_at && (
+                    <p className="mt-1 text-xs text-secondary">
+                      Shared their profile with you on {when(a.consent_at)}
+                    </p>
+                  )}
                   {a.summary && <p className="mt-2 line-clamp-2 text-secondary">{a.summary}</p>}
                   <div className="mt-4 flex flex-wrap gap-2">
                     {next && (

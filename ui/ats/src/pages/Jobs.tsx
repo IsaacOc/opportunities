@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { BRAND } from "@design/brand";
 import { api, type Job } from "../api";
 import { navigate } from "../router";
@@ -109,6 +109,7 @@ export function Jobs() {
 
       <PostJobDialog
         open={posting}
+        defaultEmployer={jobs.find((j) => j.employer_name)?.employer_name ?? ""}
         onClose={() => setPosting(false)}
         onPosted={async (job) => {
           setPosting(false);
@@ -137,12 +138,19 @@ function PostJobDialog({
   open,
   onClose,
   onPosted,
+  defaultEmployer,
 }: {
   open: boolean;
   onClose: () => void;
   onPosted: (j: Job) => Promise<void>;
+  /** The company from the last job, so it is typed once. */
+  defaultEmployer: string;
 }) {
   const [title, setTitle] = useState("");
+  const [employer, setEmployer] = useState(defaultEmployer);
+  useEffect(() => {
+    if (open && !employer) setEmployer(defaultEmployer);
+  }, [open, defaultEmployer]);
   const [location, setLocation] = useState("");
   const [desc, setDesc] = useState("");
   const [error, setError] = useState("");
@@ -157,7 +165,7 @@ function PostJobDialog({
     setBusy(true);
     setError("");
     try {
-      const job = await api.createJob(title.trim(), desc.trim(), location.trim());
+      const job = await api.createJob(title.trim(), desc.trim(), location.trim(), employer.trim());
       setTitle("");
       setLocation("");
       setDesc("");
@@ -201,6 +209,19 @@ function PostJobDialog({
             aria-describedby={error ? "job-error" : undefined}
             data-autofocus
             required
+          />
+        </div>
+        <div>
+          <label htmlFor="job-employer" className="field-label">
+            Company name
+          </label>
+          <input
+            id="job-employer"
+            className="input-field"
+            value={employer}
+            onChange={(e) => setEmployer(e.target.value)}
+            placeholder="As candidates should see it"
+            autoComplete="organization"
           />
         </div>
         <div>

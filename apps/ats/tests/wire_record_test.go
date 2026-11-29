@@ -14,7 +14,10 @@ import (
 )
 
 // TestBrowserWireShapes drives the Connect JSON API exactly as the Hire web
-// app does (POST, snake_case request bodies, dev identity headers) and checks
+// app does (POST, snake_case request bodies, dev identity headers): an
+// employer posts and lists a job, a candidate applies from their own
+// tenancy (consent, cover note) and sees it in ListMyApplications, and the
+// employer works the pipeline. It checks
 // the response shapes the app has to read: protojson camelCase keys with
 // zero values left out, and Connect error bodies carrying a code.
 //
@@ -34,7 +37,11 @@ func (s *ConnectSuite) TestBrowserWireShapes() {
 	t.Cleanup(srv.Close)
 
 	recorded := map[string]json.RawMessage{}
-	call := func(profile, method string, body any, wantStatus int) map[string]any {
+	// who: an identity (tenant, partition, profile) as the dev headers carry it.
+	type who struct{ tenant, partition, profile string }
+	rec := who{"t1", "p1", "rec-1"}
+	cand := who{"t-cand", "p-cand", "cand-1"}
+	call := func(as who, method string, body any, wantStatus int) map[string]any {
 		t.Helper()
 		raw, mErr := json.Marshal(body)
 		require.NoError(t, mErr)
@@ -43,9 +50,9 @@ func (s *ConnectSuite) TestBrowserWireShapes() {
 		require.NoError(t, rErr)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Connect-Protocol-Version", "1")
-		req.Header.Set("X-Profile-ID", profile)
-		req.Header.Set("X-Tenant-ID", "t1")
-		req.Header.Set("X-Partition-ID", "p1")
+		req.Header.Set("X-Profile-ID", as.profile)
+		req.Header.Set("X-Tenant-ID", as.tenant)
+		req.Header.Set("X-Partition-ID", as.partition)
 		res, dErr := srv.Client().Do(req)
 		require.NoError(t, dErr)
 		defer func() { _ = res.Body.Close() }()
@@ -91,57 +98,82 @@ func (s *ConnectSuite) TestBrowserWireShapes() {
 	for wd := 0; wd < 7; wd++ {
 		rules = append(rules, map[string]any{"weekday": wd, "start": "00:00", "end": "23:59"})
 	}
-	call("rec-1", "SetMyAvailability", map[string]any{"timezone": "UTC", "rules": rules}, http.StatusOK)
-	avail := obj(call("rec-1", "GetMyAvailability", map[string]any{}, http.StatusOK), "availability")
+	call(rec, "SetMyAvailability", map[string]any{"timezone": "UTC", "rules": rules}, http.StatusOK)
+	avail := obj(call(rec, "GetMyAvailability", map[string]any{}, http.StatusOK), "availability")
 	camel(avail, "profileId", "timezone", "rules")
 
-	call("rec-1", "GetDashboard", map[string]any{}, http.StatusOK)
-	job := obj(call("rec-1", "CreateJob", map[string]any{
+	call(rec, "GetDashboard", map[string]any{}, http.StatusOK)
+	job := obj(call(rec, "CreateJob", map[string]any{
 		"title": "Wire Role", "description": "Shapes", "location": "Nairobi", "status": "open",
+		"employer_name": "Acme Dairies",
 	}, http.StatusOK), "job")
-	camel(job, "id", "tenantId", "partitionId", "createdAt")
+	camel(job, "id", "tenantId", "partitionId", "createdAt", "employerName")
 	require.NotContains(t, job, "opportunityId", "zero values are left out")
 	jobID, _ := job["id"].(string)
+	// A second job, so one-per-page listing has a next page.
+	call(rec, "CreateJob", map[string]any{
+		"title": "Second Role", "description": "More shapes", "location": "Kisumu", "employer_name": "Acme Dairies",
+	}, http.StatusOK)
+	jobs := call(rec, "ListJobs", map[string]any{"status": "", "page_size": 1}, http.StatusOK)
+	require.NotEmpty(t, jobs["nextPageToken"], "a page token when more jobs follow")
 
-	call("rec-1", "ListJobs", map[string]any{"status": ""}, http.StatusOK)
-	pub := obj(call("rec-1", "PublishJob", map[string]any{"id": jobID}, http.StatusOK), "job")
+	pub := obj(call(rec, "PublishJob", map[string]any{"id": jobID}, http.StatusOK), "job")
 	camel(pub, "opportunityId", "publishedAt")
 	require.Equal(t, "published", pub["visibility"])
-	call("rec-1", "UnpublishJob", map[string]any{"id": jobID}, http.StatusOK)
+	require.Equal(t, jobID, pub["opportunityId"], "the listing id is the job id")
 
-	app := obj(call("rec-1", "CreateApplication", map[string]any{
-		"job_id": jobID, "profile_id": "cand-1", "summary": "Strong fit",
+	// The candidate applies from their own account (any tenancy).
+	applied := obj(call(cand, "ApplyToJob", map[string]any{
+		"job_id": jobID, "consent": true, "cover_note": "Keen to join the dairy team.",
+	}, http.StatusOK), "application")
+	camel(applied, "jobId", "profileId", "coverNote", "consentAt")
+	mine := first(call(cand, "ListMyApplications", map[string]any{}, http.StatusOK), "applications")
+	camel(mine, "jobTitle", "employerName")
+	require.Equal(t, "Acme Dairies", mine["employerName"])
+
+	// The employer adds another profile by hand.
+	app := obj(call(rec, "CreateApplication", map[string]any{
+		"job_id": jobID, "profile_id": "prof_jane_doe", "summary": "Strong fit",
 	}, http.StatusOK), "application")
 	camel(app, "jobId", "profileId")
 	appID, _ := app["id"].(string)
-	camel(first(call("rec-1", "ListApplications", map[string]any{"job_id": jobID}, http.StatusOK), "applications"),
-		"jobId", "profileId")
-	call("rec-1", "AdvanceApplication", map[string]any{"id": appID, "to_stage": "screen"}, http.StatusOK)
-	call("rec-1", "ListTalent", map[string]any{"job_id": jobID, "limit": 20}, http.StatusOK)
+	apps := call(rec, "ListApplications", map[string]any{"job_id": jobID}, http.StatusOK)
+	list, _ := apps["applications"].([]any)
+	require.Len(t, list, 2)
+	var sawCover bool
+	for _, a := range list {
+		if m, _ := a.(map[string]any); m["coverNote"] != nil {
+			camel(m, "coverNote", "consentAt", "source")
+			require.Equal(t, "apply_form", m["source"])
+			sawCover = true
+		}
+	}
+	require.True(t, sawCover, "the employer sees the candidate's cover note and consent time")
 
-	iv := obj(call("rec-1", "ProposeInterview", map[string]any{
+	call(rec, "AdvanceApplication", map[string]any{"id": appID, "to_stage": "screen"}, http.StatusOK)
+	call(rec, "ListTalent", map[string]any{"job_id": jobID, "limit": 20}, http.StatusOK)
+
+	iv := obj(call(rec, "ProposeInterview", map[string]any{
 		"application_id": appID, "duration_min": 30, "type": "screen",
 	}, http.StatusOK), "interview")
 	camel(iv, "applicationId", "durationMin")
 	ivID, _ := iv["id"].(string)
-	call("rec-1", "ListInterviews", map[string]any{"application_id": appID}, http.StatusOK)
-
-	mine := first(call("cand-1", "ListMyApplications", map[string]any{}, http.StatusOK), "applications")
-	camel(mine, "jobTitle")
-	slot := first(call("cand-1", "ListInterviewSlots", map[string]any{"interview_id": ivID}, http.StatusOK), "slots")
-	booked := obj(call("cand-1", "BookInterview", map[string]any{
+	call(rec, "ListInterviews", map[string]any{"application_id": appID}, http.StatusOK)
+	slot := first(call(rec, "ListInterviewSlots", map[string]any{"interview_id": ivID}, http.StatusOK), "slots")
+	booked := obj(call(rec, "BookInterview", map[string]any{
 		"interview_id": ivID, "start": slot["start"], "end": slot["end"],
 	}, http.StatusOK), "interview")
 	camel(booked, "slotStart", "slotEnd")
-	call("rec-1", "GetInterviewICS", map[string]any{"interview_id": ivID}, http.StatusOK)
+	call(rec, "GetInterviewICS", map[string]any{"interview_id": ivID}, http.StatusOK)
 
-	call("rec-1", "CloseJob", map[string]any{"id": jobID}, http.StatusOK)
+	call(rec, "UnpublishJob", map[string]any{"id": jobID}, http.StatusOK)
+	call(rec, "CloseJob", map[string]any{"id": jobID}, http.StatusOK)
 
 	// Errors: Connect JSON {code, message}.
-	bad := call("rec-1", "CreateJob", map[string]any{"title": ""}, http.StatusBadRequest)
+	bad := call(rec, "CreateJob", map[string]any{"title": ""}, http.StatusBadRequest)
 	require.Equal(t, "invalid_argument", bad["code"])
 	require.NotEmpty(t, bad["message"])
-	missing := call("rec-1", "CloseJob", map[string]any{"id": "no-such-job"}, http.StatusNotFound)
+	missing := call(rec, "CloseJob", map[string]any{"id": "no-such-job"}, http.StatusNotFound)
 	require.Equal(t, "not_found", missing["code"])
 
 	if out := os.Getenv("HIRE_RECORD_OUT"); out != "" {

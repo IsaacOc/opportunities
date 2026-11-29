@@ -8,7 +8,7 @@ import { request as httpsRequest } from 'node:https';
 import { type APIRequestContext } from '@playwright/test';
 import { expect, test } from '../support/test';
 // @ts-ignore -- plain ESM fixture module
-import { BOOM_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MISSING_SLUG, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
+import { BOOM_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MALFORMED_SLUG, MISSING_SLUG, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
 
 const LIVE = !!process.env.CONTRACT_LIVE;
 const SITE = 'https://stawicv.com';
@@ -220,6 +220,13 @@ test.describe('fixture-only status cases', () => {
     expect(html).toMatch(/id="?mount-job-detail"?/);
   });
 
+  test('a malformed API record is 503 with the client shell, never a 500', async ({ request }) => {
+    test.skip(LIVE, 'fixture record');
+    const { res, html } = await get(request, `/jobs/${MALFORMED_SLUG}/`);
+    expect(res.status()).toBe(503);
+    expect(html).toMatch(/id="?mount-job-detail"?/);
+  });
+
   test('canonical id and wrong type prefix 301 to the one canonical URL', async ({ request }) => {
     const job = JOBS[0];
     let res = await request.get(`/jobs/canon-${job.slug.slice(-8)}/`, { maxRedirects: 0 });
@@ -252,5 +259,12 @@ test.describe('fixture-only status cases', () => {
     expect(String(posting.description)).not.toMatch(/<script|onerror|javascript:/i);
     const embedded = html.match(/<script type="?application\/json"? id="?opportunity-snapshot"?>([\s\S]*?)<\/script>/)![1]!;
     expect(JSON.parse(embedded).description).not.toMatch(/<script|onerror|javascript:/i);
+  });
+
+  test('a non-http apply link gets no apply button', async ({ request }) => {
+    const { html } = await get(request, `/jobs/${XSS_SLUG}/`);
+    const body = html.slice(html.indexOf('data-ssr="job"'));
+    expect(body).not.toMatch(/data-testid="?apply-button"?/);
+    expect(body).toMatch(/Browse open jobs/);
   });
 });

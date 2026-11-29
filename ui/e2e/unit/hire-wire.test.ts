@@ -27,7 +27,9 @@ describe('mapping real responses', () => {
   it('jobs: camelCase fields land in the app shape', () => {
     const closed = toJob(R.CloseJob!.job as WireJob);
     expect(closed).toMatchObject({ status: 'closed', visibility: 'private', title: 'Wire Role', location: 'Nairobi' });
-    expect(closed.opportunity_id).toMatch(/^opp_ats_/);
+    // The listing id is the job id.
+    expect(closed.opportunity_id).toBe(closed.id);
+    expect(closed.employer_name).toBe('Acme Dairies');
     // Never published: opportunityId is a zero value and absent on the wire.
     expect(toJob(R.CreateJob!.job as WireJob).opportunity_id).toBeUndefined();
     expect(toJob(R.PublishJob!.job as WireJob).visibility).toBe('published');
@@ -36,9 +38,13 @@ describe('mapping real responses', () => {
   it('applications and the candidate list carry ids and the job title', () => {
     const app = toApplication(R.CreateApplication!.application as WireApplication);
     expect(app.job_id).toBeTruthy();
-    expect(app.profile_id).toBe('cand-1');
+    expect(app.profile_id).toBe('prof_jane_doe');
     const mine = (R.ListMyApplications!.applications as WireApplication[]).map(toApplication);
     expect(mine[0]!.job_title).toBe('Wire Role');
+    expect(mine[0]!.employer_name).toBe('Acme Dairies');
+    const applied = (R.ListApplications!.applications as WireApplication[]).map(toApplication).find((a) => a.source === 'apply_form')!;
+    expect(applied.cover_note).toBe('Keen to join the dairy team.');
+    expect(applied.consent_at).toBeTruthy();
     expect(candidateName(mine[0]!.profile_id)).toBeTruthy();
   });
 

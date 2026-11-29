@@ -12,12 +12,12 @@ test.skip(!process.env.VISUAL, 'visual regression runs in the pinned image: make
 
 const SEED = {
   jobs: [
-    { id: 'job_1', title: 'Accounts Assistant', description: 'Keep the books for a growing dairy co-operative in Nakuru.', location: 'Nakuru', status: 'open', visibility: 'published', opportunity_id: 'opp_ats_job_1' },
+    { id: 'job_1', title: 'Accounts Assistant', description: 'Keep the books for a growing dairy co-operative in Nakuru.', location: 'Nakuru', status: 'open', visibility: 'published', opportunity_id: 'job_1' },
     { id: 'job_2', title: 'Field Sales Officer', description: '', location: 'Kisumu', status: 'open', visibility: 'private' },
   ],
   apps: [
-    { id: 'app_1', job_id: 'job_1', profile_id: 'prof_amina_odhiambo', stage: 'screen', source: 'talent', status: 'active', summary: 'Five years in bookkeeping with QuickBooks and Sage.' },
-    { id: 'app_2', job_id: 'job_1', profile_id: 'prof_brian_kiptoo', stage: 'applied', source: 'board', status: 'active' },
+    { id: 'app_1', job_id: 'job_1', profile_id: 'prof_amina_odhiambo', stage: 'screen', source: 'stawi_match', status: 'active', summary: 'Five years in bookkeeping with QuickBooks and Sage.' },
+    { id: 'app_2', job_id: 'job_1', profile_id: 'prof_brian_kiptoo', stage: 'applied', source: 'apply_form', status: 'active', cover_note: 'I kept the books for a 40-member savings group for three years.', consent_at: '2026-11-28T09:00:00Z' },
   ],
 };
 

@@ -25,10 +25,10 @@ export function JobFitPanel({
 
   if (!hasSession) {
     return (
-      <section className="mt-10 rounded-lg border border-muted bg-surface-muted p-4">
-        <h2 className="text-base font-semibold text-main">Job fitness</h2>
+      <section className="mt-10 rounded-xl border border-muted p-5 lg:mt-0">
+        <h2 className="text-lg font-bold">How well do you fit?</h2>
         <p className="mt-1 text-sm text-secondary">
-          Sign in with a CV on file to see how well this role matches you.
+          Sign in with your CV to get a score for this job and the skills you're missing.
         </p>
         <Button
           className="mt-3"
@@ -67,12 +67,12 @@ export function JobFitPanel({
   }
 
   return (
-    <section className="mt-10 rounded-lg border border-muted p-4 sm:p-5">
+    <section className="mt-10 rounded-xl border border-muted p-5 lg:mt-0">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-main">How fit am I?</h2>
+          <h2 className="text-lg font-bold">How well do you fit?</h2>
           <p className="mt-1 text-sm text-secondary">
-            Score this role against your CV — semantic + keyword signals.
+            A score for this job against your CV, with the skills you're missing.
           </p>
         </div>
         <Button

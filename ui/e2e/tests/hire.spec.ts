@@ -10,10 +10,11 @@ import { hireBackend } from '../support/hire';
 
 const SEED = {
   jobs: [
-    { id: 'job_1', title: 'Accounts Assistant', description: 'Keep the books.', location: 'Nairobi', status: 'open', visibility: 'published', opportunity_id: 'opp_ats_job_1' },
+    { id: 'job_1', title: 'Accounts Assistant', description: 'Keep the books.', location: 'Nairobi', status: 'open', visibility: 'published', opportunity_id: 'job_1', employer_name: 'Nakuru Dairy Co-op' },
   ],
   apps: [
-    { id: 'app_1', job_id: 'job_1', profile_id: 'prof_amina_odhiambo', stage: 'screen', source: 'talent', status: 'active', summary: 'Five years in bookkeeping.' },
+    { id: 'app_1', job_id: 'job_1', profile_id: 'prof_amina_odhiambo', stage: 'screen', source: 'stawi_match', status: 'active', summary: 'Five years in bookkeeping.' },
+    { id: 'app_2', job_id: 'job_1', profile_id: 'prof_brian_kiptoo', stage: 'applied', source: 'apply_form', status: 'active', cover_note: 'I kept the books for a savings group.', consent_at: '2026-11-28T09:00:00Z' },
   ],
 };
 
@@ -75,6 +76,8 @@ test.describe('Hire signed in', () => {
     expect(backend.calls.filter((c) => c.method === 'CreateJob')).toHaveLength(0);
 
     await dialog.getByLabel('Job title').fill('Field Sales Officer');
+    // The company is typed once: prefilled from the last job.
+    await expect(dialog.getByLabel('Company name')).toHaveValue('Nakuru Dairy Co-op');
     await dialog.getByLabel('Where').fill('Kisumu');
     await dialog.getByRole('button', { name: 'Post job' }).click();
     await expect(dialog).toBeHidden();
@@ -86,6 +89,7 @@ test.describe('Hire signed in', () => {
     expect(backend.calls.find((c) => c.method === 'CreateJob')?.body).toMatchObject({
       title: 'Field Sales Officer',
       location: 'Kisumu',
+      employer_name: 'Nakuru Dairy Co-op',
     });
 
     await row.getByRole('button', { name: 'Candidates' }).click();
@@ -152,12 +156,13 @@ test.describe('Hire signed in', () => {
     ).toHaveAttribute('aria-current', 'page');
   });
 
-  test('phone: all five sections fit one row of the bottom bar', async ({ page, viewport }) => {
+  test('phone: every section fits one row of the bottom bar', async ({ page, viewport }) => {
     test.skip((viewport?.width ?? 0) >= 1024, 'phone only');
     await signIn(page);
     const bar = page.getByRole('navigation', { name: 'Hire' }).filter({ visible: true });
     const tops = await bar.getByRole('link').evaluateAll((as) => as.map((a) => Math.round(a.getBoundingClientRect().top)));
-    expect(tops).toHaveLength(5);
+    // Today, Jobs, Pipeline, Settings (My interviews is hidden for now).
+    expect(tops).toHaveLength(4);
     expect(new Set(tops).size).toBe(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
@@ -201,28 +206,29 @@ for (const scheme of ['light', 'dark'] as const) {
     test('reject dialog open: no serious or critical violations', async ({ page }) => {
       await signIn(page);
       await page.goto('/ats/pipeline/?job=job_1');
-      await page.getByTestId('candidate').getByRole('button', { name: 'Reject' }).click();
+      await page.getByTestId('candidate').first().getByRole('button', { name: 'Reject' }).click();
       await expect(page.getByRole('dialog')).toBeVisible();
       expect(await blockingViolations(page)).toEqual([]);
     });
   });
 }
 
+test('an applicant from the job board shows their cover note and when they shared their profile', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/ats/pipeline/?job=job_1');
+  const brian = page.getByTestId('candidate').filter({ hasText: 'Brian Kiptoo' });
+  await expect(brian).toContainText('Applied on the job board');
+  await expect(brian.getByTestId('cover-note')).toHaveText('I kept the books for a savings group.');
+  await expect(brian).toContainText('Shared their profile with you on');
+});
+
 test.describe('Hire: candidate side', () => {
-  test('with no open times, a candidate is told to wait, not to set employer hours', async ({ page }) => {
-    await signIn(page, {
-      ...SEED,
-      myApps: [{ id: 'app_9', job_id: 'job_x', job_title: 'Data Analyst', profile_id: 'me', stage: 'interview', source: 'apply', status: 'active' }],
-      interviews: { app_9: [{ id: 'iv_1', status: 'proposed' }] },
-      slots: { iv_1: [] },
-    } as Parameters<typeof signIn>[1]);
+  // The interview RPCs on main are tenant-scoped to the employer, so a
+  // candidate cannot list or book from Hire yet: the section is hidden.
+  test('"My interviews" is not offered until there is a candidate API', async ({ page }) => {
+    await signIn(page);
+    await expect(page.getByRole('link', { name: /interviews/i })).toHaveCount(0);
     await page.goto('/ats/interviews/');
-    await page.getByRole('button', { name: 'Choose an interview time' }).click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toContainText('No times open yet');
-    await expect(dialog).toContainText('The employer has no open interview times');
-    await expect(dialog.getByRole('button', { name: 'Set your hours' })).toHaveCount(0);
-    await dialog.getByRole('button', { name: 'Close' }).first().click();
-    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Today');
   });
 });

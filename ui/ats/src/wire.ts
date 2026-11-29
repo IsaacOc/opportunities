@@ -24,6 +24,8 @@ export type WireJob = {
   publishedAt?: string;
   createdAt?: string;
   updatedAt?: string;
+  /** The hiring company as shown on the public listing. */
+  employerName?: string;
 };
 
 export type WireApplication = {
@@ -40,6 +42,11 @@ export type WireApplication = {
   createdAt?: string;
   updatedAt?: string;
   jobTitle?: string;
+  /** Candidate views: the hiring company. */
+  employerName?: string;
+  /** Applied through the board: the candidate's message and when they consented to share. */
+  coverNote?: string;
+  consentAt?: string;
 };
 
 export type WireTalentHit = { profileId?: string; candidateId?: string; score?: number; summary?: string };
@@ -87,6 +94,7 @@ export function toJob(w: WireJob | undefined): Job {
     status: s(j.status),
     visibility: s(j.visibility),
     opportunity_id: opt(j.opportunityId),
+    employer_name: opt(j.employerName),
   };
 }
 
@@ -103,6 +111,9 @@ export function toApplication(w: WireApplication | undefined): Application {
     summary: opt(a.summary),
     score: a.score,
     job_title: opt(a.jobTitle),
+    employer_name: opt(a.employerName),
+    cover_note: opt(a.coverNote),
+    consent_at: opt(a.consentAt),
   };
 }
 

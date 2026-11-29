@@ -7,7 +7,9 @@ export const SECTIONS: { id: Section; label: string; path: string }[] = [
   { id: "today", label: "Today", path: "" },
   { id: "jobs", label: "Jobs", path: "jobs/" },
   { id: "pipeline", label: "Pipeline", path: "pipeline/" },
-  { id: "interviews", label: "My interviews", path: "interviews/" },
+  // "My interviews" (candidate booking) is hidden: main's interview RPCs are
+  // tenant-scoped to the employer, so a candidate cannot list or book from
+  // here yet. Bring it back when the API has candidate interview calls.
   { id: "settings", label: "Settings", path: "settings/" },
 ];
 

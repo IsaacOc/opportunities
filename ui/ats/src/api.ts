@@ -32,6 +32,7 @@ export type Job = {
   status: string;
   visibility: string;
   opportunity_id?: string;
+  employer_name?: string;
 };
 
 export type Application = {
@@ -45,6 +46,10 @@ export type Application = {
   summary?: string;
   score?: number;
   job_title?: string;
+  employer_name?: string;
+  /** Applied through the board: the candidate's message and consent time (RFC3339). */
+  cover_note?: string;
+  consent_at?: string;
 };
 
 export type TalentHit = {
@@ -188,6 +193,34 @@ async function rpc<TReq extends object, TRes>(
   }
 }
 
+/** Upper bound on pages read, so a bad token can never loop. */
+const MAX_PAGES = 20;
+
+/**
+ * Every row of a paged list (page_size 200, following next_page_token):
+ * the screens show whole lists, and the server pages them.
+ */
+async function allPages<T>(
+  method: string,
+  body: Record<string, unknown>,
+  rows: (r: Record<string, T[] | undefined>) => T[] | undefined,
+): Promise<T[]> {
+  const out: T[] = [];
+  let token = "";
+  for (let i = 0; i < MAX_PAGES; i++) {
+    const r = await rpc<object, Record<string, T[] | undefined> & { nextPageToken?: string }>(method, {
+      ...body,
+      page_size: 200,
+      ...(token ? { page_token: token } : {}),
+    });
+    out.push(...(rows(r) ?? []));
+    const next = r.nextPageToken ?? "";
+    if (!next || next === token) break;
+    token = next;
+  }
+  return out;
+}
+
 // Requests are sent with proto field names (protojson accepts them);
 // responses arrive in lowerCamelCase and go through the wire.ts mappers.
 export const api = {
@@ -196,13 +229,13 @@ export const api = {
     return toDashboard(r.dashboard);
   },
   listJobs: async (status = "") => {
-    const r = await rpc<{ status: string }, { jobs?: WireJob[] }>("ListJobs", { status });
-    return { jobs: (r.jobs ?? []).map(toJob) };
+    const jobs = await allPages<WireJob>("ListJobs", { status }, (r) => r.jobs);
+    return { jobs: jobs.map(toJob) };
   },
-  createJob: async (title: string, description: string, location: string) => {
+  createJob: async (title: string, description: string, location: string, employerName = "") => {
     const r = await rpc<object, { job?: WireJob }>(
       "CreateJob",
-      { title, description, location, status: "open" },
+      { title, description, location, status: "open", employer_name: employerName },
       { idempotencyKey: newIdempotencyKey("create_job") },
     );
     return toJob(r.job);
@@ -228,10 +261,8 @@ export const api = {
     return toJob(r.job);
   },
   listApplications: async (jobId: string) => {
-    const r = await rpc<{ job_id: string }, { applications?: WireApplication[] }>("ListApplications", {
-      job_id: jobId,
-    });
-    return { applications: (r.applications ?? []).map(toApplication) };
+    const apps = await allPages<WireApplication>("ListApplications", { job_id: jobId }, (r) => r.applications);
+    return { applications: apps.map(toApplication) };
   },
   createApplication: async (jobId: string, profileId: string, summary?: string) => {
     const r = await rpc<object, { application?: WireApplication }>(
@@ -307,11 +338,8 @@ export const api = {
     return toInterview(r.interview);
   },
   listMyApplications: async () => {
-    const r = await rpc<Record<string, never>, { applications?: WireApplication[] }>(
-      "ListMyApplications",
-      {},
-    );
-    return { applications: (r.applications ?? []).map(toApplication) };
+    const apps = await allPages<WireApplication>("ListMyApplications", {}, (r) => r.applications);
+    return { applications: apps.map(toApplication) };
   },
   /** null until the person has saved their availability. */
   getAvailability: async () => {

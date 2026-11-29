@@ -3,6 +3,7 @@ import {
   dismissMatch,
   fetchOpportunities,
   starOpportunity,
+  SavedJobsLimitError,
   unstarOpportunity,
   type FeedItem,
   type OpportunityFilter,
@@ -19,12 +20,13 @@ import {
 import { useI18n } from '@/i18n/I18nProvider';
 import type { StringKey } from '@/i18n/strings';
 import { useToast } from '@/hooks/useToast';
-import { useSubscription } from '@/hooks/useSubscription';
-import { matchAllowance, splitShortlist } from '@/utils/freeTier';
-import { LockedMatches } from '@/components/dashboard/LockedMatches';
 import { SortPicker } from '@/components/ui/SortPicker';
 import type { SearchParams } from '@/types/search';
 import { openApplyAndTrack } from '@/utils/apply';
+import { canDirectApply, canSeeFitScore, type TierAccess } from '@/utils/freeTier';
+import { LockedMatches } from '@/components/dashboard/LockedMatches';
+import { SavedLimitNotice } from '@/components/dashboard/SavedLimitNotice';
+import { SkeletonRows } from '@/components/ui/States';
 import {
   compareScoreDesc,
   DEFAULT_MIN_FIT_PERCENT,
@@ -118,7 +120,13 @@ export function OpportunitiesFeed({
   hideFilterChips = false,
   pageSize = 20,
   minFitPercent = DEFAULT_MIN_FIT_PERCENT,
+  tier,
+  onUpgrade,
 }: {
+  /** Free-tier limits (matches shortlist). Omit for an unrestricted feed. */
+  tier?: TierAccess;
+  /** Opens plans from the locked-matches prompt. */
+  onUpgrade?: () => void;
   /** When set (e.g. matches section), prefer this over the URL on first paint. */
   initialFilter?: OpportunityFilter;
   /** Sort by match score descending (matches view). Server already ranks score DESC. */
@@ -132,8 +140,8 @@ export function OpportunitiesFeed({
 } = {}) {
   const { t } = useI18n();
   const { push: toast } = useToast();
-  const subscription = useSubscription();
-  const allowance = matchAllowance(subscription.data?.status);
+  const [lockedCount, setLockedCount] = useState(0);
+  const [savedCapHit, setSavedCapHit] = useState(false);
   const [filter, setFilter] = useState<OpportunityFilter>(
     () => initialFilter ?? readFilterFromURL()
   );
@@ -205,11 +213,13 @@ export function OpportunitiesFeed({
     minFitPercent,
   ]);
 
-  // Free tier: unpaid users see the first few matches; the rest are locked.
-  const shortlist = useMemo(
-    () => splitShortlist(filteredItems, allowance),
-    [filteredItems, allowance]
-  );
+  // Free users: the server sends only their unlocked matches plus a count
+  // of locked ones; we draw that many placeholders and nothing else.
+  const limited = !!tier && !tier.paid;
+  const showLocked = limited && lockedCount > 0;
+  const shownItems = filteredItems;
+  const allowApply = tier ? canDirectApply(tier) : true;
+  const showScore = tier ? canSeeFitScore(tier) : true;
 
   const load = useCallback(
     async (f: OpportunityFilter, cursor?: string) => {
@@ -227,6 +237,7 @@ export function OpportunitiesFeed({
         });
         setItems((prev) => (cursor ? [...prev, ...page.items] : page.items));
         setNextCursor(page.next_cursor);
+        if (!cursor) setLockedCount(Math.max(0, page.locked_count ?? 0));
         // Seed cards from feed join immediately — no public API hop required.
         const map: Record<string, OpportunitySnapshot | null> = {};
         for (const it of page.items) {
@@ -287,9 +298,10 @@ export function OpportunitiesFeed({
       );
       try {
         await starOpportunity(id);
-      } catch {
+      } catch (err) {
         setItems(snapshot);
-        toast('Failed to save.', 'error');
+        if (err instanceof SavedJobsLimitError) setSavedCapHit(true);
+        else toast('Failed to save.', 'error');
       } finally {
         setPendingItems((prev) => {
           const next = new Set(prev);
@@ -434,17 +446,8 @@ export function OpportunitiesFeed({
             {t('feed.loadError')}
           </div>
         ) : loading && items.length === 0 ? (
-          <div className="space-y-3">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="animate-pulse rounded-lg border border-muted bg-surface p-4">
-                <div className="h-4 w-3/4 rounded bg-surface-muted" />
-                <div className="mt-2 h-3 w-1/2 rounded bg-surface-muted" />
-                <div className="mt-3 flex gap-2">
-                  <div className="h-8 w-20 rounded bg-surface-muted" />
-                  <div className="h-8 w-20 rounded bg-surface-muted" />
-                </div>
-              </div>
-            ))}
+          <div className="rounded-xl border border-muted bg-surface px-4 sm:px-5">
+            <SkeletonRows count={3} label="Loading your matches" />
           </div>
         ) : filteredItems.length === 0 && items.length > 0 ? (
           <p className="rounded-md border border-muted bg-surface p-4 text-sm text-secondary">
@@ -455,31 +458,36 @@ export function OpportunitiesFeed({
         ) : (
           <>
             <ul className="ds-list">
-              {shortlist.visible.map((it) => (
+              {shownItems.map((it) => (
                 <OpportunityCard
                   key={it.match_id || it.opportunity_id}
                   item={it}
                   snapshot={snapshots[it.opportunity_id] ?? null}
                   onStar={onStar}
                   onUnstar={onUnstar}
-                  onApply={onApply}
+                  onApply={allowApply ? onApply : undefined}
+                  showScore={showScore}
                   onDismiss={filter === 'matches' || (it.score ?? 0) > 0 ? onDismiss : undefined}
                   actionsMode={filter === 'matches' ? 'triage' : 'full'}
                   isPending={pendingItems.has(it.opportunity_id)}
                 />
               ))}
             </ul>
-            {shortlist.locked > 0 && <LockedMatches count={shortlist.locked} />}
-            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-secondary">
+            {savedCapHit && (
+              <SavedLimitNotice onUpgrade={onUpgrade} onDismiss={() => setSavedCapHit(false)} />
+            )}
+            {showLocked && <LockedMatches count={lockedCount} onUpgrade={onUpgrade} />}
+            <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-secondary">
               <span className="tabular-nums">
-                {shortlist.visible.length} shown
-                {preferScoreSort ? ` · ${minFitPercent}%+ fit · highest first` : ''}
+                {limited
+                  ? `Your top ${shownItems.length} matches`
+                  : `${shownItems.length} shown${preferScoreSort ? ` · ${minFitPercent}%+ fit · highest first` : ''}`}
               </span>
-              {nextCursor && (
+              {nextCursor && !limited && (
                 <button
                   type="button"
                   onClick={() => void load(filter, nextCursor)}
-                  className="min-h-[44px] rounded-lg border border-muted-strong bg-surface px-4 py-2 text-sm font-medium text-main hover:bg-surface-hover"
+                  className="btn-secondary btn-sm"
                   disabled={loading}
                 >
                   {loading ? t('common.loading') : t('cta.loadMore')}

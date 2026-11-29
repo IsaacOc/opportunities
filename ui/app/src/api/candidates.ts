@@ -133,10 +133,27 @@ export async function pollCheckoutStatus(promptId: string): Promise<CheckoutStat
 
 // ΓöÇΓöÇ /me/subscription ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
+/** Fields older backends sent before one-month passes (PR 259); read as fallbacks during rollout. */
+export interface LegacySubscriptionFields {
+  renews_at?: string;
+  next_billing?: string;
+  effective_date?: string;
+}
+
+/** When the pass ends: access_until, else what older backends called it. */
+export function passEnd(
+  body: { access_until?: string | null } & LegacySubscriptionFields
+): string | undefined {
+  return (
+    body.access_until || body.renews_at || body.next_billing || body.effective_date || undefined
+  );
+}
+
 export interface MeSubscription {
   plan: string | null;
   status: 'none' | 'active' | 'past_due' | 'cancelled' | 'trial';
-  renews_at?: string;
+  /** End of the current one-month pass (passes do not renew automatically). */
+  access_until?: string;
   agent?: { name: string; email: string } | null;
   queued_matches: number;
   delivered_this_week: number;
@@ -148,10 +165,10 @@ export interface MeSubscription {
  * (mapping errors to status "none" re-prompted paid users to pay again).
  */
 export async function fetchMeSubscription(): Promise<MeSubscription> {
-  const normalize = (body: MeSubscription): MeSubscription => ({
+  const normalize = (body: MeSubscription & LegacySubscriptionFields): MeSubscription => ({
     plan: body.plan ?? null,
     status: body.status ?? 'none',
-    renews_at: body.renews_at,
+    access_until: passEnd(body),
     agent: body.agent ?? null,
     queued_matches: body.queued_matches ?? 0,
     delivered_this_week: body.delivered_this_week ?? 0,
@@ -444,6 +461,12 @@ export interface FeedItem {
 export interface FeedPage {
   items: FeedItem[];
   next_cursor?: string;
+  /**
+   * Unpaid candidates only: how many further matches exist (capped by the
+   * server at free_tier.json lockedPreview). Locked matches themselves are
+   * never sent, so the UI can only draw placeholders.
+   */
+  locked_count?: number;
 }
 
 export async function fetchOpportunities(
@@ -489,12 +512,30 @@ export async function fetchApplyDetails(idOrSlug: string): Promise<ApplyDetails>
   );
 }
 
+/** The free plan's saved-jobs cap was reached (HTTP 402 saved_jobs_limit). */
+export class SavedJobsLimitError extends Error {
+  constructor() {
+    super('saved_jobs_limit');
+    this.name = 'SavedJobsLimitError';
+  }
+}
+
+/** True for the matching API's 402 answer (auth-runtime puts the status in the message). */
+export function isPaymentRequired(err: unknown): boolean {
+  return err instanceof Error && /^API 402\b/.test(err.message);
+}
+
 export async function starOpportunity(opportunityId: string): Promise<void> {
-  await authRuntime().fetch('/matching/me/saved-jobs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ opportunity_id: opportunityId }),
-  });
+  try {
+    await authRuntime().fetch('/matching/me/saved-jobs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ opportunity_id: opportunityId }),
+    });
+  } catch (err) {
+    if (isPaymentRequired(err)) throw new SavedJobsLimitError();
+    throw err;
+  }
 }
 
 export async function unstarOpportunity(opportunityId: string): Promise<void> {

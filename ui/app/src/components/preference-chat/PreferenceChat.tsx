@@ -706,7 +706,7 @@ export function PreferenceChat({
           {error}
         </p>
       )}
-      <div className="rounded-2xl border border-muted bg-surface px-4 pb-3 pt-3.5 shadow-pop outline-none">
+      <div className="rounded-2xl border-[1.5px] border-muted bg-surface px-4 pb-3 pt-3.5 shadow-pop transition-colors focus-within:border-brand focus-within:ring-[3px] focus-within:ring-brand/20">
         <textarea
           ref={textareaRef}
           value={waitingText ?? input}
@@ -774,7 +774,7 @@ export function PreferenceChat({
           {error}
         </p>
       )}
-      <div className="flex items-center gap-2 rounded-full border border-muted bg-surface px-2 py-1.5 shadow-pop outline-none">
+      <div className="flex items-center gap-2 rounded-full border-[1.5px] border-muted bg-surface px-2 py-1.5 shadow-pop transition-colors focus-within:border-brand focus-within:ring-[3px] focus-within:ring-brand/20">
         <input
           ref={fileRef}
           type="file"

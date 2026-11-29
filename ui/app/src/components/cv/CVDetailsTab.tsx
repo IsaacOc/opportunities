@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { Panel } from '@/components/dashboard/Panel';
 import { usePreferenceChatOptional } from '@/components/preference-chat';
+import { POLL_LIMIT_MS, cvUploadErrorText, pollDelay, structureOutcome } from '@/utils/cvUpload';
 import {
   emptyEducation,
   emptyExperience,
@@ -41,8 +42,20 @@ export function CVDetailsTab() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadPhase, setUploadPhase] = useState<'idle' | 'uploading' | 'reading' | 'done'>('idle');
+  /** Background sectioning (PR 260): calm status while it runs, then the outcome. */
+  const [reading, setReading] = useState<'idle' | 'processing' | 'failed' | 'slow'>('idle');
+  const pollRef = useRef<{
+    timer?: ReturnType<typeof setTimeout>;
+    started: number;
+    n: number;
+  } | null>(null);
   const [lastFilled, setLastFilled] = useState<string[]>([]);
   const [dirty, setDirty] = useState(false);
+  // The poll callback outlives renders: read the latest dirty flag from a ref.
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  /** A finished read held back because the user has unsaved edits. */
+  const [pendingFill, setPendingFill] = useState<MeCVDocument | null>(null);
   const [buyingReport, setBuyingReport] = useState(false);
 
   const load = useCallback(async () => {
@@ -50,6 +63,7 @@ export function CVDetailsTab() {
     try {
       const [pf, meCv] = await Promise.all([fetchProfileFields(), fetchMeCV()]);
       setCvMeta(meCv);
+      if (meCv?.structure_status === 'processing') startPolling();
       // Contacts are only contact_ids server-side; UI contact fields start empty
       // unless the user edits them this session (CreateContact on save).
       const hydrated = hydrateStructuredCV(pf, { name: pf?.name });
@@ -86,6 +100,78 @@ export function CVDetailsTab() {
     }
   }
 
+  function stopPolling() {
+    if (pollRef.current?.timer) clearTimeout(pollRef.current.timer);
+    pollRef.current = null;
+  }
+
+  useEffect(() => stopPolling, []);
+
+  /** Poll GET /me/cv until sectioning is done or failed. Never toasts an error meanwhile. */
+  function startPolling() {
+    stopPolling();
+    setReading('processing');
+    const state = { started: Date.now(), n: 0 } as NonNullable<typeof pollRef.current>;
+    pollRef.current = state;
+    const tick = async () => {
+      if (pollRef.current !== state) return;
+      const meCv = await fetchMeCV();
+      if (pollRef.current !== state) return;
+      // Mid-poll, a response without structure_status (or no response) is
+      // a transient gap, not a failure: keep waiting.
+      const outcome =
+        meCv && (meCv.structure_status || meCv.fully_processed)
+          ? structureOutcome(meCv)
+          : 'processing';
+      if (outcome === 'processing') {
+        if (Date.now() - state.started > POLL_LIMIT_MS) {
+          setReading('slow');
+          pollRef.current = null;
+          return;
+        }
+        state.timer = setTimeout(() => void tick(), pollDelay(++state.n));
+        return;
+      }
+      pollRef.current = null;
+      setCvMeta(meCv);
+      if (outcome === 'failed') {
+        setReading('failed');
+        return;
+      }
+      setReading('idle');
+      if (dirtyRef.current && meCv) {
+        // Never overwrite unsaved edits: offer the filled fields instead.
+        setPendingFill(meCv);
+        toast('Your CV is read. Your unsaved edits are kept.', 'info');
+        return;
+      }
+      if (meCv) await applyFilled(meCv);
+    };
+    state.timer = setTimeout(() => void tick(), pollDelay(0));
+  }
+
+  /** Show what a finished read filled in, replacing the editor's contents. */
+  async function applyFilled(meCv: MeCVDocument) {
+    setPendingFill(null);
+    const filled = meCv.filled_fields ?? [];
+    setLastFilled(filled);
+    if (meCv.profile_fields) {
+      const hydrated = hydrateStructuredCV(meCv.profile_fields, { name: meCv.profile_fields.name });
+      hydrated.source = 'upload';
+      hydrated.updated_at = new Date().toISOString();
+      setDoc(hydrated);
+      setDirty(false);
+    } else {
+      await load();
+    }
+    toast(
+      filled.length > 0
+        ? `Your CV is read. We filled ${filled.length} empty field${filled.length === 1 ? '' : 's'}.`
+        : 'Your CV is read. Your profile already had these details.',
+      'success'
+    );
+  }
+
   async function onUpload(file: File) {
     setUploading(true);
     setUploadPhase('uploading');
@@ -93,6 +179,20 @@ export function CVDetailsTab() {
     try {
       setUploadPhase('reading');
       const res = await uploadCV(file);
+      if (structureOutcome(res) === 'processing') {
+        // PR 260: the file is stored; sectioning continues in the background.
+        setUploadPhase('idle');
+        setCvMeta((m) => ({
+          ...(m ?? { ok: true }),
+          ok: true,
+          present: true,
+          cv_version: res.cv_version,
+          cv_length: res.cv_length,
+        }));
+        startPolling();
+        return;
+      }
+      setReading('idle');
       const filled = res.filled_fields ?? [];
       setLastFilled(filled);
 
@@ -153,28 +253,7 @@ export function CVDetailsTab() {
       }
     } catch (err) {
       setUploadPhase('idle');
-      const msg = err instanceof Error ? err.message : 'Could not upload CV.';
-      // Surface server problem codes helpfully.
-      if (/text_extraction|empty_cv|unsupported/i.test(msg)) {
-        toast(
-          'We could not read that file. Try a text-based PDF, DOCX, or TXT (not a scanned image).',
-          'error'
-        );
-      } else if (/structure_unavailable|structure_failed/i.test(msg)) {
-        toast(
-          'AI could not finish sectioning your CV. Please retry — we do not leave a half-imported profile for you to complete by hand.',
-          'error'
-        );
-      } else if (/store_failed|502|503|504/i.test(msg)) {
-        toast(
-          'Upload hit a storage issue. Please retry in a moment — if it persists, contact support.',
-          'error'
-        );
-      } else if (/not authenticated|TOKEN|401/i.test(msg)) {
-        toast('Session expired — sign in again, then re-upload your CV.', 'error');
-      } else {
-        toast(msg || 'Could not upload CV.', 'error');
-      }
+      toast(cvUploadErrorText(err), 'error');
     } finally {
       setUploading(false);
     }
@@ -240,10 +319,7 @@ export function CVDetailsTab() {
           <div className="mx-4 flex max-w-sm flex-col items-center gap-3 rounded-xl border border-muted bg-surface px-6 py-5 shadow-xl">
             <Spinner size={36} />
             <p className="text-center text-sm font-medium text-main">{uploadStatusLabel}</p>
-            <p className="text-center text-xs text-secondary">
-              Extracting full text, contacts, experience, skills, and certifications. Stay on this
-              page — processing finishes before we mark the upload done.
-            </p>
+            <p className="text-center text-xs text-secondary">Stay on this page for a moment.</p>
           </div>
         </div>
       )}
@@ -251,11 +327,9 @@ export function CVDetailsTab() {
       {/* Primary CTA: upload first */}
       <Panel title="Start with your CV" id="cv-upload">
         <p className="text-sm text-secondary">
-          Drop a PDF, Word, or text CV. Processing is{' '}
-          <span className="font-medium text-main">fully synchronous</span>: we extract the complete
-          text, run AI sectioning (name, all contacts, about, full experience bullets, skills,
-          certifications), fill empty fields, and save before this finishes. Existing saved values
-          are never overwritten.
+          Upload a PDF, Word or text CV. We read it and fill in the empty fields below: contacts,
+          experience, skills and certifications. Anything you have already saved is never
+          overwritten.
         </p>
         {present && (
           <p className="mt-2 text-sm">
@@ -266,6 +340,48 @@ export function CVDetailsTab() {
             {cvMeta?.cv_length != null && cvMeta.cv_length > 0 && (
               <span className="text-secondary"> · {cvMeta.cv_length.toLocaleString()} chars</span>
             )}
+          </p>
+        )}
+        {pendingFill && (
+          <div
+            className="callout mt-3 flex flex-col gap-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+            role="status"
+            data-testid="cv-pending-fill"
+          >
+            <p>
+              Your CV is read. You have unsaved edits below, so we have not changed anything. Save
+              them first, or load the fields from your CV now.
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="shrink-0"
+              onClick={() => void applyFilled(pendingFill)}
+            >
+              Load the filled fields
+            </Button>
+          </div>
+        )}
+        {reading === 'processing' && (
+          <p
+            className="callout mt-3 flex items-center gap-2 text-sm"
+            role="status"
+            data-testid="cv-reading"
+          >
+            <Spinner size={16} />
+            Reading your CV… This takes about a minute. You can keep using the page.
+          </p>
+        )}
+        {reading === 'slow' && (
+          <p className="callout mt-3 text-sm" role="status" data-testid="cv-reading">
+            Still reading your CV. It is taking longer than usual; check back in a few minutes.
+          </p>
+        )}
+        {reading === 'failed' && (
+          <p className="callout-warn mt-3 text-sm" role="status" data-testid="cv-reading">
+            We could not read the sections of your CV. Your file is saved; upload it again, or fill
+            in the fields below.
           </p>
         )}
         {lastFilled.length > 0 && (
@@ -292,7 +408,7 @@ export function CVDetailsTab() {
             type="button"
             variant="primary"
             size="sm"
-            disabled={uploading}
+            disabled={uploading || reading === 'processing'}
             onClick={() => fileRef.current?.click()}
           >
             {uploading ? (
@@ -386,6 +502,7 @@ export function CVDetailsTab() {
 
       <Panel title="About">
         <textarea
+          aria-label="About you"
           value={doc.summary}
           onChange={(e) => patch({ ...doc, summary: e.target.value })}
           rows={10}

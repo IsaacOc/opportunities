@@ -1,35 +1,50 @@
 {
   "AdvanceApplication": {
     "application": {
-      "id": "dc67bvjfukktub29ic5g",
-      "jobId": "dc67bvjfukktub29ic4g",
-      "profileId": "cand-1",
+      "id": "dc69qsbfukkvk6helcdg",
+      "jobId": "dc69qsbfukkvk6helcag",
+      "profileId": "prof_jane_doe",
       "stage": "screen",
       "source": "manual",
       "status": "active",
       "summary": "Strong fit",
-      "createdAt": "2026-11-29T18:59:10Z",
-      "updatedAt": "2026-11-29T18:59:10Z"
+      "createdAt": "2026-11-29T21:47:29Z",
+      "updatedAt": "2026-11-29T21:47:29Z"
     }
+  },
+  "ApplyToJob": {
+    "application": {
+      "id": "dc69qsbfukkvk6helcc0",
+      "jobId": "dc69qsbfukkvk6helcag",
+      "profileId": "cand-1",
+      "stage": "applied",
+      "source": "apply_form",
+      "status": "active",
+      "createdAt": "2026-11-29T21:47:29Z",
+      "updatedAt": "2026-11-29T21:47:29Z",
+      "coverNote": "Keen to join the dairy team.",
+      "consentAt": "2026-11-29T21:47:29Z"
+    },
+    "created": true
   },
   "BookInterview": {
     "interview": {
-      "id": "dc67bvjfukktub29ic70",
-      "applicationId": "dc67bvjfukktub29ic5g",
+      "id": "dc69qsbfukkvk6helcf0",
+      "applicationId": "dc69qsbfukkvk6helcdg",
       "type": "screen",
       "durationMin": 30,
       "panel": [
         "rec-1"
       ],
       "status": "scheduled",
-      "slotStart": "2026-11-29T19:00:00Z",
-      "slotEnd": "2026-11-29T19:30:00Z",
-      "icsUid": "dc67bvjfukktub29ic7g"
+      "slotStart": "2026-11-29T22:00:00Z",
+      "slotEnd": "2026-11-29T22:30:00Z",
+      "icsUid": "dc69qsbfukkvk6helcfg"
     }
   },
   "CloseJob": {
     "job": {
-      "id": "dc67bvjfukktub29ic4g",
+      "id": "dc69qsbfukkvk6helcag",
       "tenantId": "t1",
       "partitionId": "p1",
       "title": "Wire Role",
@@ -37,10 +52,11 @@
       "location": "Nairobi",
       "status": "closed",
       "visibility": "private",
-      "opportunityId": "opp_ats_dc67bvjfukktub29ic4g",
-      "publishedAt": "2026-11-29T18:59:10Z",
-      "createdAt": "2026-11-29T18:59:10Z",
-      "updatedAt": "2026-11-29T18:59:10Z"
+      "opportunityId": "dc69qsbfukkvk6helcag",
+      "publishedAt": "2026-11-29T21:47:29Z",
+      "createdAt": "2026-11-29T21:47:29Z",
+      "updatedAt": "2026-11-29T21:47:29Z",
+      "employerName": "Acme Dairies"
     }
   },
   "CloseJob:error": {
@@ -49,29 +65,30 @@
   },
   "CreateApplication": {
     "application": {
-      "id": "dc67bvjfukktub29ic5g",
-      "jobId": "dc67bvjfukktub29ic4g",
-      "profileId": "cand-1",
+      "id": "dc69qsbfukkvk6helcdg",
+      "jobId": "dc69qsbfukkvk6helcag",
+      "profileId": "prof_jane_doe",
       "stage": "applied",
       "source": "manual",
       "status": "active",
       "summary": "Strong fit",
-      "createdAt": "2026-11-29T18:59:10Z",
-      "updatedAt": "2026-11-29T18:59:10Z"
+      "createdAt": "2026-11-29T21:47:29Z",
+      "updatedAt": "2026-11-29T21:47:29Z"
     }
   },
   "CreateJob": {
     "job": {
-      "id": "dc67bvjfukktub29ic4g",
+      "id": "dc69qsbfukkvk6helcb0",
       "tenantId": "t1",
       "partitionId": "p1",
-      "title": "Wire Role",
-      "description": "Shapes",
-      "location": "Nairobi",
-      "status": "open",
+      "title": "Second Role",
+      "description": "More shapes",
+      "location": "Kisumu",
+      "status": "draft",
       "visibility": "private",
-      "createdAt": "2026-11-29T18:59:10Z",
-      "updatedAt": "2026-11-29T18:59:10Z"
+      "createdAt": "2026-11-29T21:47:29Z",
+      "updatedAt": "2026-11-29T21:47:29Z",
+      "employerName": "Acme Dairies"
     }
   },
   "CreateJob:error": {
@@ -86,7 +103,7 @@
     }
   },
   "GetInterviewICS": {
-    "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Stawi//ATS//EN\r\nCALSCALE:GREGORIAN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:dc67bvjfukktub29ic7g\r\nDTSTAMP:20261129T185910Z\r\nDTSTART:20261129T190000Z\r\nDTEND:20261129T193000Z\r\nSUMMARY:Interview: Wire Role\r\nDESCRIPTION:Application dc67bvjfukktub29ic5g\\\\nCandidate profile cand-1\\\\nType screen\r\nORGANIZER:mailto:noreply@stawi.local\r\nSTATUS:CONFIRMED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Stawi//ATS//EN\r\nCALSCALE:GREGORIAN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:dc69qsbfukkvk6helcfg\r\nDTSTAMP:20261129T214729Z\r\nDTSTART:20261129T220000Z\r\nDTEND:20261129T223000Z\r\nSUMMARY:Interview: Wire Role\r\nDESCRIPTION:Application dc69qsbfukkvk6helcdg\\nCandidate profile prof_jane_doe\\nType screen\r\nORGANIZER:mailto:hello@stawicv.com\r\nSTATUS:CONFIRMED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
   },
   "GetMyAvailability": {
     "availability": {
@@ -133,44 +150,32 @@
   "ListApplications": {
     "applications": [
       {
-        "id": "dc67bvjfukktub29ic5g",
-        "jobId": "dc67bvjfukktub29ic4g",
-        "profileId": "cand-1",
+        "id": "dc69qsbfukkvk6helcdg",
+        "jobId": "dc69qsbfukkvk6helcag",
+        "profileId": "prof_jane_doe",
         "stage": "applied",
         "source": "manual",
         "status": "active",
         "summary": "Strong fit",
-        "createdAt": "2026-11-29T18:59:10Z",
-        "updatedAt": "2026-11-29T18:59:10Z"
+        "createdAt": "2026-11-29T21:47:29Z",
+        "updatedAt": "2026-11-29T21:47:29Z"
+      },
+      {
+        "id": "dc69qsbfukkvk6helcc0",
+        "jobId": "dc69qsbfukkvk6helcag",
+        "profileId": "cand-1",
+        "stage": "applied",
+        "source": "apply_form",
+        "status": "active",
+        "createdAt": "2026-11-29T21:47:29Z",
+        "updatedAt": "2026-11-29T21:47:29Z",
+        "coverNote": "Keen to join the dairy team.",
+        "consentAt": "2026-11-29T21:47:29Z"
       }
     ]
   },
   "ListInterviewSlots": {
     "slots": [
-      {
-        "start": "2026-11-29T19:00:00Z",
-        "end": "2026-11-29T19:30:00Z"
-      },
-      {
-        "start": "2026-11-29T19:30:00Z",
-        "end": "2026-11-29T20:00:00Z"
-      },
-      {
-        "start": "2026-11-29T20:00:00Z",
-        "end": "2026-11-29T20:30:00Z"
-      },
-      {
-        "start": "2026-11-29T20:30:00Z",
-        "end": "2026-11-29T21:00:00Z"
-      },
-      {
-        "start": "2026-11-29T21:00:00Z",
-        "end": "2026-11-29T21:30:00Z"
-      },
-      {
-        "start": "2026-11-29T21:30:00Z",
-        "end": "2026-11-29T22:00:00Z"
-      },
       {
         "start": "2026-11-29T22:00:00Z",
         "end": "2026-11-29T22:30:00Z"
@@ -2778,14 +2783,38 @@
       {
         "start": "2026-12-13T18:30:00Z",
         "end": "2026-12-13T19:00:00Z"
+      },
+      {
+        "start": "2026-12-13T19:00:00Z",
+        "end": "2026-12-13T19:30:00Z"
+      },
+      {
+        "start": "2026-12-13T19:30:00Z",
+        "end": "2026-12-13T20:00:00Z"
+      },
+      {
+        "start": "2026-12-13T20:00:00Z",
+        "end": "2026-12-13T20:30:00Z"
+      },
+      {
+        "start": "2026-12-13T20:30:00Z",
+        "end": "2026-12-13T21:00:00Z"
+      },
+      {
+        "start": "2026-12-13T21:00:00Z",
+        "end": "2026-12-13T21:30:00Z"
+      },
+      {
+        "start": "2026-12-13T21:30:00Z",
+        "end": "2026-12-13T22:00:00Z"
       }
     ]
   },
   "ListInterviews": {
     "interviews": [
       {
-        "id": "dc67bvjfukktub29ic70",
-        "applicationId": "dc67bvjfukktub29ic5g",
+        "id": "dc69qsbfukkvk6helcf0",
+        "applicationId": "dc69qsbfukkvk6helcdg",
         "type": "screen",
         "durationMin": 30,
         "panel": [
@@ -2798,40 +2827,44 @@
   "ListJobs": {
     "jobs": [
       {
-        "id": "dc67bvjfukktub29ic4g",
+        "id": "dc69qsbfukkvk6helcb0",
         "tenantId": "t1",
         "partitionId": "p1",
-        "title": "Wire Role",
-        "description": "Shapes",
-        "location": "Nairobi",
-        "status": "open",
+        "title": "Second Role",
+        "description": "More shapes",
+        "location": "Kisumu",
+        "status": "draft",
         "visibility": "private",
-        "createdAt": "2026-11-29T18:59:10Z",
-        "updatedAt": "2026-11-29T18:59:10Z"
+        "createdAt": "2026-11-29T21:47:29Z",
+        "updatedAt": "2026-11-29T21:47:29Z",
+        "employerName": "Acme Dairies"
       }
-    ]
+    ],
+    "nextPageToken": "ZGM2OXFzYmZ1a2t2azZoZWxjYjA"
   },
   "ListMyApplications": {
     "applications": [
       {
-        "id": "dc67bvjfukktub29ic5g",
-        "jobId": "dc67bvjfukktub29ic4g",
+        "id": "dc69qsbfukkvk6helcc0",
+        "jobId": "dc69qsbfukkvk6helcag",
         "profileId": "cand-1",
-        "stage": "screen",
-        "source": "manual",
+        "stage": "applied",
+        "source": "apply_form",
         "status": "active",
-        "summary": "Strong fit",
-        "createdAt": "2026-11-29T18:59:10Z",
-        "updatedAt": "2026-11-29T18:59:10Z",
-        "jobTitle": "Wire Role"
+        "createdAt": "2026-11-29T21:47:29Z",
+        "updatedAt": "2026-11-29T21:47:29Z",
+        "jobTitle": "Wire Role",
+        "employerName": "Acme Dairies",
+        "coverNote": "Keen to join the dairy team.",
+        "consentAt": "2026-11-29T21:47:29Z"
       }
     ]
   },
   "ListTalent": {},
   "ProposeInterview": {
     "interview": {
-      "id": "dc67bvjfukktub29ic70",
-      "applicationId": "dc67bvjfukktub29ic5g",
+      "id": "dc69qsbfukkvk6helcf0",
+      "applicationId": "dc69qsbfukkvk6helcdg",
       "type": "screen",
       "durationMin": 30,
       "panel": [
@@ -2842,7 +2875,7 @@
   },
   "PublishJob": {
     "job": {
-      "id": "dc67bvjfukktub29ic4g",
+      "id": "dc69qsbfukkvk6helcag",
       "tenantId": "t1",
       "partitionId": "p1",
       "title": "Wire Role",
@@ -2850,10 +2883,11 @@
       "location": "Nairobi",
       "status": "open",
       "visibility": "published",
-      "opportunityId": "opp_ats_dc67bvjfukktub29ic4g",
-      "publishedAt": "2026-11-29T18:59:10Z",
-      "createdAt": "2026-11-29T18:59:10Z",
-      "updatedAt": "2026-11-29T18:59:10Z"
+      "opportunityId": "dc69qsbfukkvk6helcag",
+      "publishedAt": "2026-11-29T21:47:29Z",
+      "createdAt": "2026-11-29T21:47:29Z",
+      "updatedAt": "2026-11-29T21:47:29Z",
+      "employerName": "Acme Dairies"
     }
   },
   "SetMyAvailability": {
@@ -2900,7 +2934,7 @@
   },
   "UnpublishJob": {
     "job": {
-      "id": "dc67bvjfukktub29ic4g",
+      "id": "dc69qsbfukkvk6helcag",
       "tenantId": "t1",
       "partitionId": "p1",
       "title": "Wire Role",
@@ -2908,10 +2942,11 @@
       "location": "Nairobi",
       "status": "open",
       "visibility": "private",
-      "opportunityId": "opp_ats_dc67bvjfukktub29ic4g",
-      "publishedAt": "2026-11-29T18:59:10Z",
-      "createdAt": "2026-11-29T18:59:10Z",
-      "updatedAt": "2026-11-29T18:59:10Z"
+      "opportunityId": "dc69qsbfukkvk6helcag",
+      "publishedAt": "2026-11-29T21:47:29Z",
+      "createdAt": "2026-11-29T21:47:29Z",
+      "updatedAt": "2026-11-29T21:47:29Z",
+      "employerName": "Acme Dairies"
     }
   }
 }

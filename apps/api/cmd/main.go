@@ -28,6 +28,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
 
@@ -57,6 +58,10 @@ type apiConfig struct {
 	// unchanged. Set to true in clusters where api should also serve
 	// the source-management surface. Cloud Run product deploys keep this false.
 	SourceAdminEnabled bool `env:"SOURCE_ADMIN_ENABLED" envDefault:"false"`
+
+	// FlagRateLimitPerMinute caps POST /opportunities/{slug}/flag per client
+	// IP per minute on each replica. 0 disables the limit.
+	FlagRateLimitPerMinute int `env:"FLAG_RATE_LIMIT_PER_MINUTE" envDefault:"10"`
 
 	// SearchBackend selects full-text ranking implementation:
 	//   lakebase_text — tsvector + lakebase_bm25 ranking when available; ts_rank otherwise
@@ -91,9 +96,17 @@ func main() {
 	ctx := context.Background()
 	log := util.Log(ctx)
 
-	var cfg apiConfig
-	if err := env.Parse(&cfg); err != nil {
-		log.WithError(err).Fatal("api: parse config failed")
+	// Load the config with OIDC discovery and the JWKS so the main Frame
+	// service's SecurityManager can verify tokens (the flag route needs it).
+	// A discovery outage must not take the public read surface down: fall
+	// back to the plain env parse, which leaves the flag route answering 503.
+	cfg, err := oidcboot.Load[apiConfig](ctx)
+	if err != nil {
+		log.WithError(err).Error("api: OIDC discovery failed; POST /opportunities/{slug}/flag will answer 503")
+		cfg = apiConfig{}
+		if perr := env.Parse(&cfg); perr != nil {
+			log.WithError(perr).Fatal("api: parse config failed")
+		}
 	}
 
 	// Load the opportunity-kinds registry. Prefer the R2-backed
@@ -174,6 +187,8 @@ func main() {
 		Password:   cfg.AnalyticsPassword,
 		HTTPClient: frameHTTPClient,
 	})
+	// Ship what is still buffered when the service stops.
+	svc.AddCleanupMethod(func(ctx context.Context) { closeWithin(ctx, analyticsClient, analyticsCloseBound) })
 
 	// Counters (Valkey-backed view + apply counts). nil when ValkeyURL
 	// is empty — every counter call becomes a no-op so the api still
@@ -238,10 +253,7 @@ func main() {
 	// supplies Frame's database config (POSTGRES_*). The handlers run
 	// the source-level verifier (reachability + robots + sample
 	// extraction) and own the pending → verified → active lifecycle.
-	//
-	// Flag-admin shares the same toggle: both surfaces need the api's
-	// own Postgres connection, so wiring them together keeps the
-	// "should the api own a DB?" decision a single env var.
+	// The flag-triage routes follow the same toggle (see below).
 	if cfg.SourceAdminEnabled {
 		// Source lifecycle mutations emit sources.scheduling.changed.v1 so the
 		// crawler creates/archives the per-source Trustage crawl schedule. The
@@ -308,8 +320,16 @@ func main() {
 			return mgr.Emit(emitCtx, eventsv1.TopicRecipeGenerate, env)
 		}
 		registerSourcesAdmin(ctx, mux, &cfg, reg, loader, emitSchedulingChanged, dispatchCrawl, generateRecipe)
-		registerFlagsAdmin(ctx, mux, jm)
 	}
+
+	// Report-a-listing is public on every api; only its triage routes
+	// follow SOURCE_ADMIN_ENABLED.
+	flagLimiter, err := newFlagRateLimiter(cfg.FlagRateLimitPerMinute, time.Minute)
+	if err != nil {
+		log.WithError(err).Fatal("api: flag rate limiter")
+	}
+	svc.AddCleanupMethod(flagLimiter.Close)
+	registerFlagsAdmin(ctx, mux, jm, pool.DB, flagLimiter, svc.SecurityManager(), cfg.SourceAdminEnabled)
 
 	mux.HandleFunc("GET /admin/variants/rejected", requireAdmin(variantsRejectedHandler(pool.DB)))
 
@@ -318,11 +338,12 @@ func main() {
 	// OpenObserve event so analytics queries can dedup by profile_id
 	// downstream. Both writes are best-effort; the response is always
 	// 204 so a slow Valkey can't add user-facing latency.
+	beaconCt := newBeaconCounters(ctx, countersClient, svc.WorkManager())
 	mux.HandleFunc("OPTIONS /opportunities/{slug}/view", corsBeaconPreflight)
-	mux.HandleFunc("POST /opportunities/{slug}/view", viewBeaconHandler(analyticsClient, countersClient))
+	mux.HandleFunc("POST /opportunities/{slug}/view", viewBeaconHandler(analyticsClient, beaconCt))
 	// Legacy beacons.
 	mux.HandleFunc("OPTIONS /jobs/{slug}/view", corsBeaconPreflight)
-	mux.HandleFunc("POST /jobs/{slug}/view", viewBeaconHandler(analyticsClient, countersClient))
+	mux.HandleFunc("POST /jobs/{slug}/view", viewBeaconHandler(analyticsClient, beaconCt))
 
 	// Mirror beacon for the apply surface. The redirect service
 	// (or the UI when it owns the apply click) fires this on every
@@ -330,7 +351,7 @@ func main() {
 	// count. Auth is optional; the JWT (when present) attributes the
 	// apply to a profile_id in OpenObserve.
 	mux.HandleFunc("OPTIONS /opportunities/{slug}/apply", corsBeaconPreflight)
-	mux.HandleFunc("POST /opportunities/{slug}/apply", applyBeaconHandler(analyticsClient, countersClient))
+	mux.HandleFunc("POST /opportunities/{slug}/apply", applyBeaconHandler(analyticsClient, beaconCt))
 
 	// Bound slow clients (slowloris). No WriteTimeout: some admin handlers
 	// run long and Cloud Run already caps request duration.
@@ -359,20 +380,30 @@ func main() {
 	log.Info("API stopped")
 }
 
-// hashIP returns an opaque, one-way hash of the client IP.
+// analyticsCloseBound caps the final analytics flush on shutdown. Frame hands
+// cleanup methods a context with no deadline, so without this a hung ingest
+// endpoint would stall service stop until the orchestrator kills the pod. It
+// is an in-process shutdown cap, not a peer-call budget.
+const analyticsCloseBound = 5 * time.Second
+
+// flushCloser is what closeWithin needs from the analytics client.
+type flushCloser interface{ Close(context.Context) error }
+
+// closeWithin closes c with ctx's deadline or bound, whichever is sooner, and
+// logs a failure instead of returning it (shutdown carries on regardless).
+func closeWithin(ctx context.Context, c flushCloser, bound time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	if err := c.Close(ctx); err != nil {
+		util.Log(ctx).WithError(err).Warn("api: closing analytics on shutdown failed; buffered events lost")
+	}
+}
+
+// hashIP returns an opaque, one-way hash of the client IP (see clientIP),
+// or "" when the address is unknown.
 func hashIP(req *http.Request) string {
-	ip := req.Header.Get("CF-Connecting-IP")
-	if ip == "" {
-		ip = req.Header.Get("X-Forwarded-For")
-		if i := strings.IndexByte(ip, ','); i >= 0 {
-			ip = ip[:i]
-		}
-		ip = strings.TrimSpace(ip)
-	}
-	if ip == "" {
-		ip = req.RemoteAddr
-	}
-	if ip == "" {
+	ip := clientIP(req)
+	if ip == unknownClient {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(ip))

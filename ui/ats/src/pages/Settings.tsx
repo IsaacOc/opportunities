@@ -9,15 +9,26 @@ import { PageHeader, useToast } from "../components/ui";
 const COMMON = ["Africa/Nairobi", "Africa/Kampala", "Africa/Dar_es_Salaam", "Africa/Kigali", "Africa/Lagos", "Africa/Accra", "Africa/Johannesburg", "Africa/Cairo", "UTC"];
 
 /** Every IANA zone the browser knows (Intl.supportedValuesOf), common ones first. */
-export function timeZones(): string[] {
+export function timeZones(local: string = browserZone()): string[] {
   let all: string[] = [];
   try {
     all = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
   } catch {
     all = [];
   }
-  const rest = all.filter((z) => !COMMON.includes(z));
-  return [...COMMON, ...rest];
+  // The browser's own zone is always offered first, even when the list
+  // above lacks it (older browsers, or an alias like "Etc/UTC").
+  const first = local && !COMMON.includes(local) ? [local] : [];
+  const rest = all.filter((z) => !COMMON.includes(z) && z !== local);
+  return [...first, ...COMMON, ...rest];
+}
+
+function browserZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
+  } catch {
+    return "";
+  }
 }
 
 /** "America/Argentina/Buenos_Aires" -> "Buenos Aires (America/Argentina)". */
