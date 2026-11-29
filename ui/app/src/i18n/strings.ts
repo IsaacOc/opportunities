@@ -273,6 +273,9 @@ export interface Strings {
   'dash.billing': string;
   'dash.active': string;
   'dash.renewsOn': string;
+  'dash.accessUntil': string;
+  'dash.onePass': string;
+  'dash.buyNextMonth': string;
   'dash.changePlanOrCancel': string;
   'dash.signInTitle': string;
   'dash.signInHint': string;
@@ -928,7 +931,10 @@ const en: Strings = {
   'dash.preferencesFailed': "Couldn't save preferences.",
   'dash.billing': 'Billing',
   'dash.active': 'Active',
-  'dash.renewsOn': 'Renews on',
+  'dash.renewsOn': 'Access until',
+  'dash.accessUntil': 'Access until',
+  'dash.onePass': 'one-month pass',
+  'dash.buyNextMonth': 'Buy next month',
   'dash.changePlanOrCancel': 'Change plan or cancel →',
   'dash.signInTitle': 'Sign in to continue',
   'dash.signInHint': 'Your dashboard shows your plan, matches, and saved jobs.',
@@ -946,7 +952,7 @@ const en: Strings = {
     "We'll only run our matching engine on your CV once a plan is active. It takes two minutes.",
   'dash.openingPayment': 'Opening payment…',
   'dash.payPerMonth': 'Pay',
-  'dash.perMonth': '/month',
+  'dash.perMonth': 'for one month',
   'dash.welcomeTitle': `Welcome to ${BRAND.name}`,
   'dash.welcomeBody':
     'We match you with the best opportunities across Africa. Start by completing your profile and setting your preferences.',
@@ -993,28 +999,28 @@ const en: Strings = {
   'plan.currentPlan': 'Current plan',
   'plan.newPlan': 'New plan',
   'plan.proratedAmount': 'Prorated amount',
-  'plan.nextBilling': 'Next billing date',
+  'plan.nextBilling': 'Your pass runs until',
   'plan.confirmChange': 'Confirm change',
   'plan.changeSuccess': 'Plan changed to {plan}!',
   'plan.changeError': "Couldn't change plan. Try again.",
   'plan.managedChangeHint': 'Contact your agent to change plans.',
 
-  'cancel.title': 'Cancel subscription',
-  'cancel.reason': "What's the main reason?",
+  'cancel.title': 'Stop reminders',
+  'cancel.reason': "What's the main reason? (optional)",
   'cancel.foundJob': 'I found a job already',
   'cancel.tooExpensive': 'Too expensive',
   'cancel.notEnoughMatches': 'Not enough matches',
   'cancel.justPausing': 'Just taking a break',
   'cancel.other': 'Other',
   'cancel.foundJobMessage': "Congratulations! We'll keep your profile in case things change.",
-  'cancel.tooExpensiveHint': 'Did you know Pro is 5× the matches?',
-  'cancel.pauseHint': 'You can pause instead. Matches resume when you return.',
-  'cancel.confirmTitle': 'Are you sure?',
+  'cancel.tooExpensiveHint': 'You can stay on the free plan and buy a month only when you need it.',
+  'cancel.pauseHint': 'Your matches stay here. Buy another month whenever you are ready.',
+  'cancel.confirmTitle': 'Stop the reminders?',
   'cancel.confirmBody':
-    "Your subscription will end on {date}. You'll lose access to matching and your profile will be paused.",
-  'cancel.confirmCheckbox': 'I understand my subscription will be cancelled',
-  'cancel.confirmButton': 'Cancel subscription',
-  'cancel.success': 'Your subscription has been cancelled.',
+    "Your pass does not renew and you will not be charged again. We'll stop reminding you to buy another month. Your access continues until {date}.",
+  'cancel.confirmCheckbox': 'I understand my access continues until the pass ends',
+  'cancel.confirmButton': 'Stop reminders',
+  'cancel.success': 'Reminders stopped',
 
   'usage.title': 'Usage history',
   'usage.week': 'Week',

@@ -24,6 +24,19 @@ export interface CandidateState {
   posts: Record<string, unknown[]>;
   /** Next checkout response: a redirect URL, or an HTTP error. */
   checkout: { redirect_url?: string; status?: number; error?: string };
+  /** Days left on the current one-month pass (paid users). */
+  passDaysLeft?: number;
+  /** Serve the pre-#259 shape (renews_at) instead of access_until. */
+  legacyPassShape?: boolean;
+  /** The holder turned the renewal reminders off. */
+  remindersOff?: boolean;
+  /**
+   * #260 async sectioning: PUT /me/cv answers "processing" and GET /me/cv
+   * stays processing for `polls` reads, then reports `outcome`.
+   */
+  cvAsync?: { polls: number; outcome: 'done' | 'failed' };
+  /** Make the next PUT /me/cv fail with this status and problem body. */
+  cvUploadError?: { status: number; body: Record<string, unknown> };
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -130,7 +143,8 @@ async function candidateApi(route: Route, s: CandidateState) {
       status: s.subscription,
       queued_matches: s.matches.length,
       delivered_this_week: 0,
-      renews_at: iso(NOW + 30 * DAY),
+      [s.legacyPassShape ? 'renews_at' : 'access_until']: iso(NOW + (s.passDaysLeft ?? 30) * DAY),
+      cancel_at_period_end: s.remindersOff ?? false,
     });
   }
   if (path === '/me/opportunities') {
@@ -150,10 +164,32 @@ async function candidateApi(route: Route, s: CandidateState) {
     return json(200, { items: rows.slice(0, limit), next_cursor: rows.length > limit ? 'c2' : undefined });
   }
   if (path === '/me/cv' && method === 'GET') {
-    return json(200, s.cvPresent ? { ok: true, present: true, placement_ready: true, cv_length: 1200 } : { ok: true, present: false });
+    if (!s.cvPresent) return json(200, { ok: true, present: false });
+    const base = { ok: true, present: true, placement_ready: true, cv_length: 1200 };
+    if (!s.cvAsync) return json(200, base);
+    if (s.cvAsync.polls > 0) {
+      s.cvAsync.polls--;
+      return json(200, { ...base, structure_status: 'processing', fully_processed: false, filled_fields: [] });
+    }
+    if (s.cvAsync.outcome === 'failed') {
+      return json(200, { ...base, structure_status: 'failed', structure_error: 'structure_failed', fully_processed: false, filled_fields: [] });
+    }
+    return json(200, {
+      ...base,
+      structure_status: 'done',
+      fully_processed: true,
+      filled_fields: ['about', 'skills'],
+      profile_fields: { name: 'Amina Wanjiru', about: 'Nurse with eight years on surgical wards.', skills: ['Triage', 'Wound care'] },
+    });
   }
   if (path === '/me/cv') {
+    if (s.cvUploadError) {
+      const e = s.cvUploadError;
+      s.cvUploadError = undefined;
+      return json(e.status, e.body);
+    }
     s.cvPresent = true;
+    if (s.cvAsync) return json(200, { ok: true, cv_length: 1200, structure_status: 'processing', fully_processed: false });
     return json(200, { ok: true, cv_length: 1200, fully_processed: true });
   }
   if (path === '/me/onboarding' && method === 'GET') return json(200, s.draft);
@@ -164,7 +200,16 @@ async function candidateApi(route: Route, s: CandidateState) {
   }
   if (path === '/candidates/onboard') return json(200, { id: 'cand-1', profile_id: 'p-1' });
   if (path === '/me/matches/refresh') return json(200, { ok: true, matches_written: 0, opps_scanned: 10, reason: 'below_threshold' });
+  if (path === '/billing/cancel' && method === 'POST') {
+    s.remindersOff = true;
+    const until = iso(NOW + (s.passDaysLeft ?? 30) * DAY);
+    return json(200, s.legacyPassShape ? { success: true, effective_date: until } : { success: true, effective_date: until, access_until: until });
+  }
   if (path === '/billing/checkout' && method === 'POST') {
+    // #259: a pass holder can only buy the next month in its last 7 days.
+    if (paid(s) && (s.passDaysLeft ?? 30) > 7) {
+      return json(409, { code: 'already_subscribed', detail: 'your pass is active; buy the next month in the last week of this one' });
+    }
     if (s.checkout.status && s.checkout.status >= 400) {
       return json(s.checkout.status, { error: s.checkout.error ?? 'checkout unavailable' });
     }

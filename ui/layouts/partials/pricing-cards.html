@@ -9,7 +9,7 @@
       <h3 class="text-sm font-semibold uppercase tracking-wider text-secondary">Starter</h3>
       <p class="mt-4 flex flex-wrap items-baseline gap-x-1" data-role="price">
         <span class="text-3xl font-bold tracking-tight text-main sm:text-4xl" data-role="amount">US$10</span>
-        <span class="text-sm text-secondary">/month</span>
+        <span class="text-sm text-secondary">one-month pass</span>
       </p>
       <p class="mt-1 hidden text-xs text-secondary" data-role="usd-note"></p>
     </header>
@@ -36,7 +36,7 @@
       <h3 class="text-sm font-semibold uppercase tracking-wider text-secondary">Managed</h3>
       <p class="mt-4 flex flex-wrap items-baseline gap-x-1" data-role="price">
         <span class="text-3xl font-bold tracking-tight text-main sm:text-4xl" data-role="amount">US$200</span>
-        <span class="text-sm text-secondary">/month</span>
+        <span class="text-sm text-secondary">one-month pass</span>
       </p>
       <p class="mt-1 hidden text-xs text-secondary" data-role="usd-note"></p>
     </header>
@@ -105,7 +105,7 @@
         }
         amountEl.textContent = formatted;
         if (currency !== "USD" && note && typeof p.usd_cents === "number") {
-          note.textContent = "\u2248 US$" + (p.usd_cents / 100).toFixed(0) + " / month";
+          note.textContent = "\u2248 US$" + (p.usd_cents / 100).toFixed(0) + " for one month";
           note.classList.remove("hidden");
         }
       });

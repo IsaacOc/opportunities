@@ -31,11 +31,11 @@ categories:
   - category: "Billing & Plans"
     questions:
       - q: "What's the difference between Starter and Managed?"
-        a: "Starter ($10/month): up to 5 AI matches per week plus digests. Managed ($200/month): unlimited discovery, priority match alerts, and uncapped match feed. Both open employer apply links; you apply yourself."
+        a: "Starter ($10 one-month pass): up to 5 AI matches per week plus digests. Managed ($200 one-month pass): unlimited discovery, priority match alerts, and uncapped match feed. Both open employer apply links; you apply yourself."
       - q: "Do you auto-apply to jobs for me?"
         a: "Not today. We open the employer apply page and can track that you applied. True auto-apply is not offered until we can do it reliably."
-      - q: "Can I cancel any time?"
-        a: "Yes. Plans are month-to-month. Cancel from the dashboard; access continues through the paid period."
+      - q: "Does it renew automatically?"
+        a: "No. Paid plans are one-month passes and you are never charged again unless you buy another month. In the last week of a pass you can buy the next one; we email a reminder, which you can turn off from the dashboard. Access always runs to the end of the pass you paid for."
       - q: "What payment methods are accepted?"
         a: "Card and mobile money via Flutterwave (including M-Pesa where available)."
 

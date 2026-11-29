@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import type { OnboardingChatFields } from '@/api/candidates';
 import { uploadCV } from '@/api/profile';
+import { cvUploadErrorText } from '@/utils/cvUpload';
 import { Button } from '@/components/ui/Button';
 import { EXPERIENCE_LEVELS, ONBOARDING_COUNTRIES } from '@/constants/countries';
 import { CvUploadZone, validateCvFile, type CvUploadState } from './CvUploadZone';
@@ -11,10 +12,6 @@ export function initialWhere(f: OnboardingChatFields): string {
   if (first) return first;
   if (f.preferred_regions?.includes('remote')) return 'REMOTE';
   return f.country ?? '';
-}
-
-function errorText(e: unknown): string {
-  return e instanceof Error && e.message ? e.message : 'network error';
 }
 
 /**
@@ -59,7 +56,7 @@ export function QuickProfile({
     } catch (e) {
       setCv({
         kind: 'error',
-        message: `We couldn't upload ${file.name} (${errorText(e)}). Try again, or add it later.`,
+        message: `${file.name}: ${cvUploadErrorText(e)} You can also add it later.`,
       });
     }
   }

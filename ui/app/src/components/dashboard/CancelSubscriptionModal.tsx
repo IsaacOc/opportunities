@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { cancelSubscription } from '@/api/billing';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
+import { passDate } from '@/utils/pass';
 import type { StringKey } from '@/i18n/strings';
 
 type Step = 'reason' | 'confirm' | 'success' | 'error';
@@ -21,19 +22,25 @@ const REASON_MESSAGES: Record<string, StringKey> = {
   pausing: 'cancel.pauseHint',
 };
 
+/**
+ * "Cancel" for a one-month pass: passes never renew, so this only stops the
+ * "buy another month" reminders. Access continues until the pass ends.
+ */
 export function CancelSubscriptionModal({
   onClose,
   t,
   onSuccess,
+  accessUntil,
 }: {
   onClose: () => void;
   t: (k: StringKey, fallback?: string) => string;
   onSuccess: () => void;
+  /** End of the current pass, for the confirm step. */
+  accessUntil?: string;
 }) {
   const [step, setStep] = useState<Step>('reason');
   const [selectedReason, setSelectedReason] = useState('');
   const [detail, setDetail] = useState('');
-  const [checked, setChecked] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [effectiveDate, setEffectiveDate] = useState('');
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -48,7 +55,6 @@ export function CancelSubscriptionModal({
   }, []);
 
   const handleContinue = () => {
-    if (!selectedReason) return;
     const msg = REASON_MESSAGES[selectedReason];
     if (msg) {
       setDetail(t(msg));
@@ -59,20 +65,7 @@ export function CancelSubscriptionModal({
   const handleCancel = async () => {
     try {
       const res = await cancelSubscription({ reason: selectedReason, detail });
-      if (res.effective_date) {
-        const d = new Date(res.effective_date);
-        setEffectiveDate(
-          Number.isNaN(d.getTime())
-            ? res.effective_date
-            : d.toLocaleDateString(undefined, {
-                year: 'numeric',
-                month: 'long',
-                day: 'numeric',
-              })
-        );
-      } else {
-        setEffectiveDate('the end of your billing period');
-      }
+      setEffectiveDate(passDate(res.access_until || accessUntil));
       setStep('success');
       onSuccess();
     } catch {
@@ -123,13 +116,7 @@ export function CancelSubscriptionModal({
               <Button variant="secondary" size="md" type="button" onClick={onClose}>
                 {t('cta.cancel')}
               </Button>
-              <Button
-                variant="primary"
-                size="md"
-                type="button"
-                onClick={handleContinue}
-                disabled={!selectedReason}
-              >
+              <Button variant="primary" size="md" type="button" onClick={handleContinue}>
                 {t('onboard.continue')}
               </Button>
             </div>
@@ -143,32 +130,15 @@ export function CancelSubscriptionModal({
             <p className="text-sm text-secondary">
               {t('cancel.confirmBody').replace(
                 '{date}',
-                'the end of your current billing period (you keep access until then)'
+                passDate(accessUntil) || 'the end of your pass'
               )}
             </p>
-            <div className="rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-warning-ink">
-              {detail}
-            </div>
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={checked}
-                onChange={(e) => setChecked(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-muted-strong text-brand-ink"
-              />
-              <span className="text-sm text-main">{t('cancel.confirmCheckbox')}</span>
-            </label>
+            {detail && <p className="callout text-sm">{detail}</p>}
             <div className="flex justify-end gap-3 pt-4">
               <Button variant="secondary" size="md" type="button" onClick={() => setStep('reason')}>
                 {t('cta.cancel')}
               </Button>
-              <Button
-                variant="danger"
-                size="md"
-                type="button"
-                onClick={() => void handleCancel()}
-                disabled={!checked}
-              >
+              <Button variant="primary" size="md" type="button" onClick={() => void handleCancel()}>
                 {t('cancel.confirmButton')}
               </Button>
             </div>
@@ -186,14 +156,13 @@ export function CancelSubscriptionModal({
                 strokeWidth={2}
                 stroke="currentColor"
               >
-                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
+                <path strokeLinecap="round" strokeLinejoin="round" d="m5 13 4 4L19 7" />
               </svg>
             </div>
             <h2 className="text-lg font-semibold text-main">{t('cancel.success')}</h2>
             <p className="text-sm text-secondary">
-              You keep access
-              {effectiveDate ? ` until ${effectiveDate}` : ' until the end of your billing period'}.
-              Matching continues until then — no further charges after.
+              Your access continues until {effectiveDate || 'the end of your pass'}. Nothing renews
+              and you will not be charged. Buy another month any time from Settings.
             </p>
             <Button variant="primary" size="md" type="button" onClick={onClose}>
               {t('cta.close')}
@@ -234,6 +203,9 @@ export function CancelSubscriptionModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
       <div
         ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('cancel.title')}
         className="w-full max-w-lg rounded-xl border border-muted bg-surface shadow-xl"
       >
         <div className="px-6 py-5">{renderContent()}</div>

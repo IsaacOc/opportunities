@@ -133,10 +133,27 @@ export async function pollCheckoutStatus(promptId: string): Promise<CheckoutStat
 
 // ΓöÇΓöÇ /me/subscription ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
+/** Fields older backends sent before one-month passes (#259); read as fallbacks during rollout. */
+export interface LegacySubscriptionFields {
+  renews_at?: string;
+  next_billing?: string;
+  effective_date?: string;
+}
+
+/** When the pass ends: access_until, else what older backends called it. */
+export function passEnd(
+  body: { access_until?: string | null } & LegacySubscriptionFields
+): string | undefined {
+  return (
+    body.access_until || body.renews_at || body.next_billing || body.effective_date || undefined
+  );
+}
+
 export interface MeSubscription {
   plan: string | null;
   status: 'none' | 'active' | 'past_due' | 'cancelled' | 'trial';
-  renews_at?: string;
+  /** End of the current one-month pass (passes do not renew automatically). */
+  access_until?: string;
   agent?: { name: string; email: string } | null;
   queued_matches: number;
   delivered_this_week: number;
@@ -148,10 +165,10 @@ export interface MeSubscription {
  * (mapping errors to status "none" re-prompted paid users to pay again).
  */
 export async function fetchMeSubscription(): Promise<MeSubscription> {
-  const normalize = (body: MeSubscription): MeSubscription => ({
+  const normalize = (body: MeSubscription & LegacySubscriptionFields): MeSubscription => ({
     plan: body.plan ?? null,
     status: body.status ?? 'none',
-    renews_at: body.renews_at,
+    access_until: passEnd(body),
     agent: body.agent ?? null,
     queued_matches: body.queued_matches ?? 0,
     delivered_this_week: body.delivered_this_week ?? 0,

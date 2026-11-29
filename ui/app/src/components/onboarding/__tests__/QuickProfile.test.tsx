@@ -117,12 +117,10 @@ describe('QuickProfile', () => {
   });
 
   it('shows an upload failure with the cause and lets the user try again', async () => {
-    upload.mockRejectedValueOnce(new Error('HTTP 413'));
+    upload.mockRejectedValueOnce(new Error('API 413: {"code":"document_too_large"}'));
     setup();
     pick(new File(['cv'], 'big.pdf'));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      "We couldn't upload big.pdf (HTTP 413)"
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('big.pdf: That file is too large.');
     upload.mockResolvedValueOnce({});
     pick(new File(['cv'], 'small.pdf'));
     await waitFor(() => expect(screen.getByText(/small.pdf added/)).toBeInTheDocument());

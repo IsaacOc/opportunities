@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { PLANS, planById, type PlanId } from '@/utils/plans';
 import { changePlan } from '@/api/billing';
+import { passDate } from '@/utils/pass';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import type { StringKey } from '@/i18n/strings';
 
@@ -45,7 +46,7 @@ export function PlanChangeModal({
     try {
       const res = await changePlan({ plan_id: selected });
       setProrated(res.prorated_amount);
-      setNextBilling(res.next_billing);
+      setNextBilling(res.access_until);
       setStep('success');
       onSuccess();
     } catch {
@@ -189,7 +190,7 @@ export function PlanChangeModal({
             )}
             {nextBilling && (
               <p className="text-sm text-secondary">
-                {t('plan.nextBilling')}: {new Date(nextBilling).toLocaleDateString()}
+                {t('plan.nextBilling')} {passDate(nextBilling) || nextBilling}
               </p>
             )}
             <Button variant="primary" size="md" type="button" onClick={onClose}>

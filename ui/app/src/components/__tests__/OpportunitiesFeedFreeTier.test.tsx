@@ -54,9 +54,7 @@ describe('free-tier shortlist (server-enforced)', () => {
     expect(screen.getByText('Match title 3')).toBeInTheDocument();
     const locked = screen.getByTestId('locked-matches');
     expect(within(locked).getAllByTestId('locked-match')).toHaveLength(2);
-    expect(within(locked).getByRole('heading')).toHaveTextContent(
-      '2 more matches fit your profile'
-    );
+    expect(within(locked).getByRole('heading')).toHaveTextContent('2 more jobs match your CV');
     // Placeholders carry no listing content.
     expect(locked).not.toHaveTextContent(/Match title|Company/);
   });

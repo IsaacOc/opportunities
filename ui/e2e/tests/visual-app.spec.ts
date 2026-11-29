@@ -51,6 +51,9 @@ for (const scheme of ['light', 'dark'] as const) {
         await page.waitForLoadState('networkidle');
         await page.evaluate(() => document.fonts.ready);
         // The account avatar is drawn by a third-party widget; mask it.
+        // Nothing may push the page wider than the phone (a full-page shot would hide it).
+        const vw = page.viewportSize()?.width ?? 0;
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vw);
         await expect(page).toHaveScreenshot(`${s.name}--${scheme}.png`, {
           fullPage: true,
           mask: [page.locator('#mount-account')],

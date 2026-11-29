@@ -510,9 +510,11 @@ export default function Onboarding() {
                 <span className="min-w-0 flex-1">
                   <span className="flex items-baseline justify-between gap-2">
                     <span className="text-lg font-bold text-main">{p.name}</span>
-                    <span className="shrink-0 font-bold text-main">
+                    <span className="shrink-0 text-right font-bold text-main">
                       US${p.price}
-                      <span className="text-sm font-medium text-secondary">/month</span>
+                      <span className="block text-xs font-medium text-secondary">
+                        one-month pass
+                      </span>
                     </span>
                   </span>
                   <span className="mt-1 block text-sm text-secondary">{p.tagline}</span>
@@ -533,7 +535,7 @@ export default function Onboarding() {
           >
             {submitting
               ? 'Opening checkout…'
-              : `Continue to payment: ${selectedPlan.name}, US$${selectedPlan.price}/month`}
+              : `Continue to payment: ${selectedPlan.name}, US$${selectedPlan.price}`}
           </Button>
           {submitError && (
             <p className="callout-danger" role="alert">
@@ -541,7 +543,8 @@ export default function Onboarding() {
             </p>
           )}
           <p className="text-center text-sm text-secondary">
-            You are only charged after you confirm on the payment page. Card or mobile money.{' '}
+            One month of access, no automatic renewal. You are only charged after you confirm on the
+            payment page. Card or mobile money.{' '}
             <a href="/terms/" className="link">
               Terms
             </a>{' '}

@@ -1,6 +1,7 @@
 import type { PlanId } from '@/utils/plans';
 import { authRuntime } from '@/auth/runtime';
 import type { ProfileFieldsPayload } from '@/utils/structuredCV';
+import { passEnd, type LegacySubscriptionFields } from '@/api/candidates';
 
 export type { ProfileFieldsPayload };
 
@@ -93,8 +94,10 @@ export interface UploadCVResult {
   platform_contacts?: { id: string; detail: string }[];
   /** Stored contact ids on the candidate row. */
   cv_contact_ids?: string[];
-  /** True only after required sync AI sectioning + profile merge. */
+  /** True once sectioning is merged into the profile (sync on older backends). */
   fully_processed?: boolean;
+  /** #260: sectioning runs in the background; "processing" right after upload. */
+  structure_status?: 'processing' | 'done' | 'failed';
   /** Platform profile id used as files accessor_id. */
   profile_id?: string;
 }
@@ -115,6 +118,14 @@ export interface MeCVDocument {
   extracted_text?: string;
   /** Placement summary is complete enough for matching. */
   placement_ready?: boolean;
+  /** #260 background sectioning of the latest upload (absent before any async upload). */
+  structure_status?: 'processing' | 'done' | 'failed';
+  structure_error?: string;
+  /** Profile fields the latest upload filled. */
+  filled_fields?: string[];
+  fully_processed?: boolean;
+  /** Merged profile fields, once structure_status is done. */
+  profile_fields?: ProfileFieldsPayload;
 }
 
 export async function fetchMeCV(): Promise<MeCVDocument | null> {
@@ -319,8 +330,9 @@ export async function deleteAccount(reason?: string): Promise<{ ok: boolean }> {
 export interface MeSubscription {
   plan: string | null;
   status: 'none' | 'active' | 'past_due' | 'cancelled' | 'trial';
-  renews_at?: string;
-  /** True when user cancelled; access remains until renews_at / period end. */
+  /** End of the current one-month pass (passes do not renew automatically). */
+  access_until?: string;
+  /** The holder turned off the "buy another month" reminders; access still runs to access_until. */
   cancel_at_period_end?: boolean;
   agent?: { name: string; email: string } | null;
   queued_matches: number;
@@ -335,10 +347,10 @@ export interface MeSubscription {
  * invents status "none" from a 5xx (that re-prompted paid users).
  */
 export async function fetchMeSubscription(): Promise<MeSubscription> {
-  const normalize = (body: MeSubscription): MeSubscription => ({
+  const normalize = (body: MeSubscription & LegacySubscriptionFields): MeSubscription => ({
     plan: body.plan ?? null,
     status: body.status ?? 'none',
-    renews_at: body.renews_at,
+    access_until: passEnd(body),
     cancel_at_period_end: Boolean(body.cancel_at_period_end),
     agent: body.agent ?? null,
     queued_matches: body.queued_matches ?? 0,

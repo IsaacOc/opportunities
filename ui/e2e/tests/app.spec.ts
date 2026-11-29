@@ -75,8 +75,8 @@ async function expectFreeShortlist(page: Page) {
   // The next ones are locked placeholders behind one upgrade prompt.
   const locked = page.getByTestId('locked-matches');
   await expect(locked.getByTestId('locked-match')).toHaveCount(freeTier.lockedPreview);
-  await expect(locked.getByRole('heading', { name: /more matches fit your profile/ })).toBeVisible();
-  await expect(locked.getByRole('button', { name: 'See plans' })).toBeVisible();
+  await expect(locked.getByRole('heading', { name: /more jobs match your CV/ })).toBeVisible();
+  await expect(locked.getByRole('button', { name: 'Unlock all my matches' })).toBeVisible();
   await expect(page.getByTestId('free-plan-note')).toContainText(`your top ${n} matches`);
   // No one-tap apply for free users (free_tier.json directApply: false).
   if (!freeTier.directApply) await expect(list.getByRole('button', { name: /^apply/i })).toHaveCount(0);
@@ -84,10 +84,10 @@ async function expectFreeShortlist(page: Page) {
 }
 
 test.describe('shortlist by plan', () => {
-  test('free user: capped shortlist; See plans opens the subscription settings', async ({ page }) => {
+  test('free user: capped shortlist; Unlock all my matches opens the subscription settings', async ({ page }) => {
     await signIn(page, candidateState());
     await expectFreeShortlist(page);
-    await page.getByTestId('locked-matches').getByRole('button', { name: 'See plans' }).click();
+    await page.getByTestId('locked-matches').getByRole('button', { name: 'Unlock all my matches' }).click();
     await expect(page).toHaveURL(/#billing$/);
     await expect(page.getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('tab', { name: /subscription/i })).toHaveAttribute('aria-selected', 'true');
@@ -157,7 +157,7 @@ test.describe('server-enforced free limits (#242)', () => {
     await signIn(page, state, '/dashboard/');
     // 5 matches: 3 unlocked, so the server reports 2 locked.
     await expect(page.getByTestId('locked-match')).toHaveCount(2);
-    await expect(page.getByRole('heading', { name: '2 more matches fit your profile' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '2 more jobs match your CV' })).toBeVisible();
   });
 });
 
@@ -170,15 +170,15 @@ test.describe('locked preview fits its prompt', () => {
       await expect(section.getByTestId('locked-match')).toHaveCount(extra);
       const box = (await section.boundingBox())!;
       for (const el of [
-        section.getByRole('heading', { name: /more match(es)? fits? your profile/ }),
+        section.getByRole('heading', { name: /more jobs? match(es)? your CV/ }),
         section.getByText(/Upgrade to see every match/),
-        section.getByRole('button', { name: 'See plans' }),
+        section.getByRole('button', { name: 'Unlock all my matches' }),
       ]) {
         const b = (await el.boundingBox())!;
         expect(b.y).toBeGreaterThanOrEqual(box.y);
         expect(b.y + b.height).toBeLessThanOrEqual(box.y + box.height + 0.5);
       }
-      await section.getByRole('button', { name: 'See plans' }).click();
+      await section.getByRole('button', { name: 'Unlock all my matches' }).click();
       await expect(page).toHaveURL(/#billing$/);
     });
   }

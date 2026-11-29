@@ -33,6 +33,7 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { useMatchingProfileGate } from '@/hooks/useMatchingProfileGate';
 import { useSubscriptionGate } from '@/hooks/useSubscriptionGate';
 import { useUserContext } from '@/hooks/useUserContext';
+import { useRenewLink } from '@/hooks/useRenewLink';
 import { UserStageBanner } from '@/components/UserStageBanner';
 import { BRAND } from '@design/brand';
 
@@ -79,6 +80,8 @@ export default function Dashboard() {
   const wide = useMediaQuery('(min-width: 1024px)');
 
   const subQ = useSubscription();
+  // Renew links from pass emails (?renew=<plan>) and the "Buy next month" button.
+  const renewal = useRenewLink(subQ.data);
   // Subscription first: never paint product UI or load profile until allowed.
   const subscriptionGate = useSubscriptionGate();
   const profileGate = useMatchingProfileGate({ enabled: subscriptionGate.allowed });
@@ -131,8 +134,8 @@ export default function Dashboard() {
     subQ.refetch();
   }, [subQ]);
 
+  // The modal stays open on its success step (what happens next); it closes itself.
   const handleCancelSuccess = useCallback(() => {
-    setShowCancel(false);
     subQ.refetch();
   }, [subQ]);
 
@@ -171,8 +174,10 @@ export default function Dashboard() {
     isActive && plan ? (
       <BillingPanel
         plan={plan}
-        renewsAt={sub?.renews_at}
+        accessUntil={sub?.access_until}
         cancelAtPeriodEnd={sub?.cancel_at_period_end}
+        renewState={renewal.state}
+        onRenew={(p) => void renewal.renew(p)}
         onOpenPlanChange={() => setShowPlanChange(true)}
         onOpenCancel={() => setShowCancel(true)}
         t={t}
@@ -218,6 +223,27 @@ export default function Dashboard() {
           </div>
         )}
         <PendingCheckoutPoller />
+        {/* Renew link for someone without an active pass: the billing panel
+            is not shown to them, so say what is happening here. */}
+        {!isActive && renewal.state.kind === 'starting' && (
+          <p className="callout mt-4" role="status" data-testid="renew-status">
+            Opening checkout for another month…
+          </p>
+        )}
+        {!isActive && renewal.state.kind === 'error' && (
+          <p className="callout-warn mt-4" role="alert" data-testid="renew-status">
+            {renewal.state.message}{' '}
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                if (renewal.state.kind === 'error') void renewal.renew(renewal.state.plan);
+              }}
+            >
+              Try again
+            </button>
+          </p>
+        )}
         <div className="mt-6 grid gap-6 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-10">
           <nav
             aria-label="Dashboard sections"
@@ -289,6 +315,7 @@ export default function Dashboard() {
             onClose={() => setShowCancel(false)}
             t={t}
             onSuccess={handleCancelSuccess}
+            accessUntil={sub?.access_until}
           />
         )}
       </div>

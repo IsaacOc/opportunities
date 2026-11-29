@@ -46,18 +46,18 @@ export function LockedMatches({
       <div className="relative z-10 flex items-end justify-center bg-gradient-to-b from-surface/20 to-surface/70 p-4 [grid-area:1/1] sm:items-center">
         <div className="max-w-sm rounded-xl bg-surface px-5 py-5 text-center shadow-pop">
           <h3 id="locked-matches-h" className="text-xl font-bold">
-            {label} more {one ? 'match fits' : 'matches fit'} your profile
+            {label} more {one ? 'job matches' : 'jobs match'} your CV
           </h3>
           <p className="mt-2 text-sm text-secondary">
             Upgrade to see every match, get alerts the day they land, and apply in one tap.
           </p>
           {onUpgrade ? (
             <Button className="mt-4" onClick={onUpgrade}>
-              See plans
+              Unlock all my matches
             </Button>
           ) : (
             <Button as="a" href="/pricing/" className="mt-4">
-              See plans
+              Unlock all my matches
             </Button>
           )}
         </div>
