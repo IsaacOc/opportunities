@@ -1,16 +1,16 @@
 ---
 title: "Terms of Service"
-description: "The rules for using Stawi Jobs."
+description: "The rules for using {brand}."
 ---
 
 _Last updated: April 2026._
 
-These terms govern your use of Stawi Jobs ("the Service"), operated by
+These terms govern your use of {{< brand >}} ("the Service"), operated by
 Stawi ("we", "us"). By using the Service, you agree to them.
 
 ## What we do
 
-Stawi Jobs aggregates public job listings from employers and third-party
+{{< brand >}} aggregates public job listings from employers and third-party
 job boards, applies quality checks, and presents them for your personal,
 non-commercial use. Every listing links to the employer's own
 application page — we do not apply on your behalf.

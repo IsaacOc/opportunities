@@ -70,11 +70,11 @@ export function RelatedOpportunities({
             <li key={r.slug}>
               <a
                 href={opportunityHref(r.kind, r.slug)}
-                className="group flex h-full flex-col rounded-xl border border-muted bg-surface p-4 shadow-sm transition hover:border-accent-500/50 hover:shadow-md"
+                className="group flex h-full flex-col rounded-xl border border-muted bg-surface p-4 shadow-sm transition hover:border-brand/50 hover:shadow-md"
               >
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
-                    <p className="line-clamp-2 text-sm font-semibold text-main group-hover:text-accent-500">
+                    <p className="line-clamp-2 text-sm font-semibold text-main group-hover:text-brand-ink">
                       {r.title}
                     </p>
                     <p className="mt-1 truncate text-xs text-secondary">

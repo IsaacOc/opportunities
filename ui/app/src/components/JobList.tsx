@@ -200,10 +200,10 @@ export default function JobList() {
                   onClick={() => toggle(chip)}
                   aria-pressed={on}
                   className={[
-                    'inline-flex items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500',
+                    'inline-flex items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus',
                     on
-                      ? 'border-accent-500 bg-accent-500/10 text-accent-700 dark:text-accent-300'
-                      : 'border-muted-strong bg-surface text-secondary hover:border-accent-500/50 hover:text-main',
+                      ? 'border-brand bg-brand/10 text-brand-ink'
+                      : 'border-muted-strong bg-surface text-secondary hover:border-brand/50 hover:text-main',
                   ].join(' ')}
                 >
                   {chip.label}
@@ -259,15 +259,12 @@ export default function JobList() {
             {isInitialLoad && <SkeletonList />}
 
             {q.isError && (
-              <div
-                className="mt-4 rounded-md bg-accent-500/10 p-4 text-sm text-red-500"
-                role="alert"
-              >
+              <div className="mt-4 rounded-md bg-brand/10 p-4 text-sm text-danger-ink" role="alert">
                 Could not load {noun}.{' '}
                 <button
                   type="button"
                   onClick={() => void q.refetch()}
-                  className="font-medium underline hover:text-red-400"
+                  className="font-medium underline hover:text-danger-ink"
                 >
                   Retry
                 </button>
@@ -342,8 +339,8 @@ export default function JobList() {
                           aria-pressed={on}
                           className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                             on
-                              ? 'border-accent-500 bg-accent-500/10 text-accent-700 dark:text-accent-300'
-                              : 'border-muted bg-surface-muted text-secondary hover:border-accent-500/50'
+                              ? 'border-brand bg-brand/10 text-brand-ink'
+                              : 'border-muted bg-surface-muted text-secondary hover:border-brand/50'
                           }`}
                         >
                           {c.label}

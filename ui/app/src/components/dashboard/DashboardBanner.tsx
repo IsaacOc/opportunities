@@ -51,7 +51,7 @@ export function DashboardBanner({ onStartTour }: { onStartTour?: () => void }) {
   const title = profile?.current_title;
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-accent-500/20 bg-gradient-to-r from-accent-500/10 via-surface to-surface p-5 shadow-sm sm:p-6">
+    <div className="relative overflow-hidden rounded-xl border border-brand/20 bg-gradient-to-r from-brand/10 via-surface to-surface p-5 shadow-sm sm:p-6">
       <button
         type="button"
         onClick={() => setVisible(false)}
@@ -80,7 +80,7 @@ export function DashboardBanner({ onStartTour }: { onStartTour?: () => void }) {
             <button
               type="button"
               onClick={onStartTour}
-              className="font-medium text-accent-400 underline underline-offset-2 hover:text-accent-300"
+              className="font-medium text-brand-ink underline underline-offset-2 hover:text-brand-ink"
             >
               {t('dash.welcomeTour')}
             </button>
@@ -89,7 +89,7 @@ export function DashboardBanner({ onStartTour }: { onStartTour?: () => void }) {
 
         <div className="flex shrink-0 items-center gap-3">
           {initial ? (
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-accent-500/15 text-sm font-bold text-accent-700 ring-1 dark:text-accent-400 ring-accent-500/30">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-brand/15 text-sm font-bold text-brand-ink ring-1 ring-brand/30">
               {initial}
             </div>
           ) : (

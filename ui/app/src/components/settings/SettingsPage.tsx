@@ -56,7 +56,7 @@ export function SettingsPage({
               onClick={() => setActive(tab.id)}
               className={`min-h-[44px] shrink-0 border-b-2 px-3 text-sm font-medium transition-colors sm:px-4 ${
                 active === tab.id
-                  ? 'border-accent-600 text-main'
+                  ? 'border-brand text-main'
                   : 'border-transparent text-secondary hover:text-main'
               }`}
             >

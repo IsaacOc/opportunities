@@ -70,26 +70,26 @@ export function GuidedTour({ onDismiss }: { onDismiss: () => void }) {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
       <div className="mx-4 w-full max-w-sm rounded-xl border border-muted bg-surface p-6 shadow-xl">
         <div className="mb-6 flex items-center justify-between">
-          <span className="text-xs font-medium text-gray-400 dark:text-gray-500">
+          <span className="text-xs font-medium text-secondary">
             {step + 1} of {STEPS.length}
           </span>
           <button
             type="button"
             onClick={handleSkip}
-            className="text-xs font-medium text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+            className="text-xs font-medium text-secondary hover:text-secondary"
           >
             Skip tour
           </button>
         </div>
-        <h3 className="text-lg font-semibold text-gray-900 dark:text-white">{s.title}</h3>
-        <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">{s.body}</p>
+        <h3 className="text-lg font-semibold text-main">{s.title}</h3>
+        <p className="mt-2 text-sm text-secondary">{s.body}</p>
         <div className="mt-6 flex items-center justify-between">
           <div className="flex gap-1.5">
             {STEPS.map((_, i) => (
               <span
                 key={i}
                 className={`block h-1.5 w-1.5 rounded-full ${
-                  i === step ? 'bg-accent-500' : 'bg-gray-300 dark:bg-navy-600'
+                  i === step ? 'bg-brand' : 'bg-muted-strong'
                 }`}
               />
             ))}
@@ -97,7 +97,7 @@ export function GuidedTour({ onDismiss }: { onDismiss: () => void }) {
           <button
             type="button"
             onClick={handleNext}
-            className="min-h-[44px] rounded-md bg-navy-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-navy-800"
+            className="min-h-[44px] rounded-md bg-brand px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-deep"
           >
             {isLast ? 'Done' : 'Next'}
           </button>

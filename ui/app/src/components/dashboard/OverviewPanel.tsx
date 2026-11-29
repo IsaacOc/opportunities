@@ -31,7 +31,7 @@ export function OverviewPanel({
         <button
           type="button"
           onClick={onGoMatches}
-          className="rounded-md bg-accent-500 px-4 py-2 text-sm font-medium text-navy-950 hover:bg-accent-400"
+          className="rounded-md bg-brand px-4 py-2 text-sm font-medium text-brand-on hover:bg-brand-deep"
         >
           {hasMatches ? 'Matches' : 'Find matches'}
         </button>

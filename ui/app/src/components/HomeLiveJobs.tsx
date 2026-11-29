@@ -104,10 +104,10 @@ export default function HomeLiveJobs() {
             onClick={() => setCategory(null)}
             aria-pressed={category === null}
             className={[
-              'inline-flex items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500',
+              'inline-flex items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus',
               category === null
-                ? 'border-accent-500 bg-accent-500/10 text-accent-700 dark:text-accent-300'
-                : 'border-muted-strong bg-surface text-secondary hover:border-accent-500/50 hover:text-main',
+                ? 'border-brand bg-brand/10 text-brand-ink'
+                : 'border-muted-strong bg-surface text-secondary hover:border-brand/50 hover:text-main',
             ].join(' ')}
           >
             {t('home.filterAll')}
@@ -121,10 +121,10 @@ export default function HomeLiveJobs() {
                 onClick={() => setCategory(on ? null : key)}
                 aria-pressed={on}
                 className={[
-                  'inline-flex items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500',
+                  'inline-flex items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus',
                   on
-                    ? 'border-accent-500 bg-accent-500/10 text-accent-700 dark:text-accent-300'
-                    : 'border-muted-strong bg-surface text-secondary hover:border-accent-500/50 hover:text-main',
+                    ? 'border-brand bg-brand/10 text-brand-ink'
+                    : 'border-muted-strong bg-surface text-secondary hover:border-brand/50 hover:text-main',
                 ].join(' ')}
               >
                 {categoryLabel(key)}
@@ -136,10 +136,10 @@ export default function HomeLiveJobs() {
             onClick={() => setRemoteOnly((v) => !v)}
             aria-pressed={remoteOnly}
             className={[
-              'inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500',
+              'inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus',
               remoteOnly
-                ? 'border-accent-500 bg-accent-500/10 text-accent-700 dark:text-accent-300'
-                : 'border-muted-strong bg-surface text-secondary hover:border-accent-500/50 hover:text-main',
+                ? 'border-brand bg-brand/10 text-brand-ink'
+                : 'border-muted-strong bg-surface text-secondary hover:border-brand/50 hover:text-main',
             ].join(' ')}
           >
             <svg

@@ -92,7 +92,7 @@ export function JobFitPanel({
             <span className="text-4xl font-bold text-main">{fit.score}</span>
             <span className="pb-1 text-sm capitalize text-secondary">/ 100 · {fit.label} fit</span>
             {fit.method && (
-              <span className="mb-1 rounded-full bg-surface-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-secondary">
+              <span className="mb-1 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium uppercase tracking-wide text-secondary">
                 {fit.method.startsWith('vector') ? 'AI + keywords' : 'Keywords only'}
               </span>
             )}

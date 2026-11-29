@@ -182,7 +182,7 @@ export function DashboardMobileNav({
     <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Menu">
       <button
         type="button"
-        className="absolute inset-0 bg-navy-950/40 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-brand/40 backdrop-blur-[2px]"
         aria-label="Close menu"
         onClick={onClose}
       />
@@ -210,15 +210,11 @@ export function DashboardMobileNav({
               item.id === 'matches' && matchCount != null && matchCount > 0 ? matchCount : null;
             const className = `flex min-h-[48px] w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
               isActive
-                ? 'bg-accent-500/10 text-main ring-1 ring-inset ring-accent-500/25'
+                ? 'bg-brand/10 text-main ring-1 ring-inset ring-brand/25'
                 : 'text-secondary hover:bg-surface-hover hover:text-main'
             }`;
             const icon = (
-              <span
-                className={isActive ? 'text-accent-600 dark:text-accent-400' : 'text-secondary'}
-              >
-                {item.icon}
-              </span>
+              <span className={isActive ? 'text-brand-ink' : 'text-secondary'}>{item.icon}</span>
             );
             const label = <span className="truncate">{t(item.labelKey, item.short)}</span>;
 
@@ -256,7 +252,7 @@ export function DashboardMobileNav({
                   {icon}
                   {label}
                   {badge != null && (
-                    <span className="ml-auto inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-accent-600 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-white">
+                    <span className="ml-auto inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-brand px-1.5 py-0.5 text-xs font-semibold tabular-nums text-white">
                       {badge > 99 ? '99+' : badge}
                     </span>
                   )}

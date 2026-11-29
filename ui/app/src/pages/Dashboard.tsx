@@ -25,6 +25,7 @@ import { useMatchingProfileGate } from '@/hooks/useMatchingProfileGate';
 import { useSubscriptionGate } from '@/hooks/useSubscriptionGate';
 import { useUserContext } from '@/hooks/useUserContext';
 import { UserStageBanner } from '@/components/UserStageBanner';
+import { BRAND } from '@design/brand';
 
 /** Map legacy hashes and query to canonical section + optional settings tab. */
 function resolveRoute(): { section: SectionId; settingsTab?: SettingsTab } {
@@ -72,7 +73,7 @@ export default function Dashboard() {
     applications: 'Applications',
     settings: 'Settings',
   };
-  useDocumentTitle(`${sectionLabels[activeSection] ?? 'Dashboard'} | Stawi`);
+  useDocumentTitle(`${sectionLabels[activeSection] ?? 'Dashboard'} · ${BRAND.name}`);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -300,8 +301,8 @@ function ProfileGateSkeleton() {
 function PaymentConfirmingShell() {
   return (
     <div className="mx-auto max-w-md px-4 py-16 text-center" data-user-stage="confirming_payment">
-      <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-accent-500 border-t-transparent" />
-      <p className="mt-6 text-xs font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+      <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-brand border-t-transparent" />
+      <p className="mt-6 text-xs font-semibold uppercase tracking-wide text-brand-ink">
         Confirming payment
       </p>
       <h1 className="mt-1 text-lg font-semibold text-main">Activating your subscription</h1>

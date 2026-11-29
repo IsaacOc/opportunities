@@ -38,36 +38,36 @@ export function ToolsPanel() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Career tools</h2>
-        <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <h2 className="text-lg font-semibold text-main">Career tools</h2>
+        <p className="mt-1 text-sm text-secondary">
           Check fit against a job description before you apply. For a full ATS score against your
           matched jobs (emailed report), use <strong>CV → Details → Get ATS report · $2</strong>.
         </p>
       </div>
 
       <Panel title="Job fitness checker">
-        <p className="text-sm text-gray-600 dark:text-gray-400">
+        <p className="text-sm text-secondary">
           Paste a job description to score fit against your profile. Uses AI embeddings when
           available, blended with keyword overlap so you know why. Helps you decide where to invest
           application time.
         </p>
         <label className="mt-3 block text-sm">
-          <span className="font-medium text-gray-700 dark:text-gray-300">Job title (optional)</span>
+          <span className="font-medium text-main">Job title (optional)</span>
           <input
             value={jobTitle}
             onChange={(e) => setJobTitle(e.target.value)}
             placeholder="e.g. Senior Backend Engineer"
-            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm dark:border-navy-600 dark:bg-navy-800"
+            className="mt-1 w-full rounded-md border border-muted-strong px-3 py-2 text-sm"
           />
         </label>
         <label className="mt-3 block text-sm">
-          <span className="font-medium text-gray-700 dark:text-gray-300">Job description</span>
+          <span className="font-medium text-main">Job description</span>
           <textarea
             value={jobText}
             onChange={(e) => setJobText(e.target.value)}
             rows={8}
             placeholder="Paste the full job description…"
-            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm dark:border-navy-600 dark:bg-navy-800"
+            className="mt-1 w-full rounded-md border border-muted-strong px-3 py-2 text-sm"
           />
         </label>
         <div className="mt-3">
@@ -78,14 +78,14 @@ export function ToolsPanel() {
         {fit && (
           <div className="mt-6 space-y-3">
             <div className="flex items-end gap-3">
-              <span className="text-4xl font-bold text-navy-900 dark:text-white">{fit.score}</span>
-              <span className="pb-1 text-sm text-gray-500">
+              <span className="text-4xl font-bold text-main">{fit.score}</span>
+              <span className="pb-1 text-sm text-secondary">
                 / 100 · {fit.label}
                 {fit.method ? ` · ${fit.method}` : ''}
               </span>
             </div>
             {fit.signals?.length > 0 && (
-              <ul className="list-disc space-y-1 pl-5 text-sm text-gray-600 dark:text-gray-400">
+              <ul className="list-disc space-y-1 pl-5 text-sm text-secondary">
                 {fit.signals.map((s) => (
                   <li key={s}>{s}</li>
                 ))}
@@ -93,8 +93,8 @@ export function ToolsPanel() {
             )}
             {fit.suggestions?.length > 0 && (
               <div>
-                <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Suggestions</h3>
-                <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-gray-600 dark:text-gray-400">
+                <h3 className="text-sm font-semibold text-main">Suggestions</h3>
+                <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-secondary">
                   {fit.suggestions.map((s) => (
                     <li key={s}>{s}</li>
                   ))}

@@ -72,13 +72,13 @@ function ShardStatusBanner({
     <>
       <p
         role="status"
-        className="mb-4 flex items-center justify-between rounded-md bg-accent-500/10 px-4 py-2 text-sm text-accent-700 dark:text-accent-300"
+        className="mb-4 flex items-center justify-between rounded-md bg-brand/10 px-4 py-2 text-sm text-brand-ink"
       >
         <span>{message}</span>
         <button
           type="button"
           onClick={() => setDismissed(true)}
-          className="ml-4 text-xs font-medium text-accent-700 underline dark:text-accent-300 hover:text-accent-400"
+          className="ml-4 text-xs font-medium text-brand-ink underline hover:text-brand-ink"
         >
           {t('cta.dismiss')}
         </button>

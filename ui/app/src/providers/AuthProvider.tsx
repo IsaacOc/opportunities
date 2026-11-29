@@ -42,6 +42,9 @@ function writeAuthedHint(hasSession: boolean) {
   } catch {
     // private mode / storage blocked
   }
+  // Hugo chrome shows signed-in links / hides sign-up prompts off this
+  // attribute (see assets/css/main.css, data-auth).
+  document.documentElement.toggleAttribute('data-authed', hasSession);
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {

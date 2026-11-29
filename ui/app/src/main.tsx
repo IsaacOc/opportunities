@@ -13,7 +13,7 @@ type Island = {
 };
 
 const islands: Island[] = [
-  { id: 'mount-nav', component: () => import('@/components/Nav') },
+  { id: 'mount-account', component: () => import('@/components/AccountIsland') },
   { id: 'mount-home-redirect', component: () => import('@/components/HomeRedirect') },
   { id: 'mount-home-cta', component: () => import('@/components/HomeCta') },
   { id: 'mount-home-live-jobs', component: () => import('@/components/HomeLiveJobs') },
@@ -29,15 +29,12 @@ const islands: Island[] = [
   { id: 'mount-search', component: () => import('@/components/Search') },
   { id: 'mount-job-list', component: () => import('@/components/JobList') },
   { id: 'mount-locale-shard', component: () => import('@/components/LocaleShard') },
-  { id: 'mount-signup-cta', component: () => import('@/components/SignupCta') },
   { id: 'mount-category-index', component: () => import('@/components/CategoryIndex') },
   { id: 'mount-category-page', component: () => import('@/components/CategoryPage') },
   { id: 'mount-dashboard', component: () => import('@/pages/Dashboard') },
   { id: 'mount-onboarding', component: () => import('@/pages/Onboarding') },
   { id: 'mount-auth-callback', component: () => import('@/components/AuthCallback') },
   { id: 'mount-login', component: () => import('@/components/LoginRedirect') },
-  { id: 'mount-footer', component: () => import('@/components/Footer') },
-  { id: 'mount-get-started-cta', component: () => import('@/components/GetStartedCta') },
   { id: 'mount-scroll-top', component: () => import('@/components/common/ScrollToTop') },
   { id: 'mount-skip-to-content', component: () => import('@/components/common/SkipToContent') },
 ];

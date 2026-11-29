@@ -400,8 +400,8 @@ export function OpportunitiesFeed({
                   onClick={() => onSelectFilter(f.id)}
                   className={`min-h-[44px] rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
                     active
-                      ? 'bg-navy-900 text-white'
-                      : 'border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 dark:border-navy-600 dark:bg-navy-800 dark:text-gray-300 dark:hover:bg-navy-700'
+                      ? 'bg-brand text-white'
+                      : 'border border-muted-strong bg-surface text-main hover:bg-surface-hover'
                   }`}
                 >
                   {t(f.labelKey)}
@@ -419,7 +419,7 @@ export function OpportunitiesFeed({
           </div>
         )}
         {items.length > 0 && preferScoreSort && !hideFilterChips && (
-          <p className="mt-2 pb-1 text-xs font-medium text-accent-700 dark:text-accent-400">
+          <p className="mt-2 pb-1 text-xs font-medium text-brand-ink">
             Best fit first · {minFitPercent}%+ match · paginated
           </p>
         )}
@@ -429,28 +429,25 @@ export function OpportunitiesFeed({
         {hasError ? (
           <div
             role="alert"
-            className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
+            className="rounded-md border border-warning/30 bg-warning-soft p-4 text-sm text-warning-ink"
           >
             {t('feed.loadError')}
           </div>
         ) : loading && items.length === 0 ? (
           <div className="space-y-3">
             {[1, 2, 3].map((i) => (
-              <div
-                key={i}
-                className="animate-pulse rounded-lg border border-gray-200 bg-white p-4 dark:border-navy-700 dark:bg-navy-900"
-              >
-                <div className="h-4 w-3/4 rounded bg-gray-100 dark:bg-navy-800" />
-                <div className="mt-2 h-3 w-1/2 rounded bg-gray-100 dark:bg-navy-800" />
+              <div key={i} className="animate-pulse rounded-lg border border-muted bg-surface p-4">
+                <div className="h-4 w-3/4 rounded bg-surface-muted" />
+                <div className="mt-2 h-3 w-1/2 rounded bg-surface-muted" />
                 <div className="mt-3 flex gap-2">
-                  <div className="h-8 w-20 rounded bg-gray-100 dark:bg-navy-800" />
-                  <div className="h-8 w-20 rounded bg-gray-100 dark:bg-navy-800" />
+                  <div className="h-8 w-20 rounded bg-surface-muted" />
+                  <div className="h-8 w-20 rounded bg-surface-muted" />
                 </div>
               </div>
             ))}
           </div>
         ) : filteredItems.length === 0 && items.length > 0 ? (
-          <p className="rounded-md border border-gray-200 bg-white p-4 text-sm text-gray-500 dark:border-navy-700 dark:bg-navy-900 dark:text-gray-400">
+          <p className="rounded-md border border-muted bg-surface p-4 text-sm text-secondary">
             No opportunities match your current filters.
           </p>
         ) : items.length === 0 ? (

@@ -195,7 +195,7 @@ export function MatchesPanel({
         <span className="mx-1.5 text-secondary/50">·</span>
         {delivered} delivered
         <span className="mx-1.5 text-secondary/50">·</span>
-        <span className="text-accent-700 dark:text-accent-400">{minFitPercent}%+ fit</span>
+        <span className="text-brand-ink">{minFitPercent}%+ fit</span>
       </p>
 
       <FitThresholdSlider value={minFitPercent} onChange={onMinFitChange} />
@@ -219,7 +219,7 @@ export function MatchesPanel({
           {prefLabels.length > 3 ? '…' : ''} under{' '}
           <a
             href="/dashboard/#cv"
-            className="font-medium text-accent-700 underline-offset-2 hover:underline dark:text-accent-400"
+            className="font-medium text-brand-ink underline-offset-2 hover:underline"
           >
             CV → Preferences
           </a>
@@ -240,14 +240,14 @@ export function MatchesPanel({
             <button
               type="button"
               onClick={onUpgrade}
-              className="font-medium text-accent-700 underline-offset-2 hover:underline dark:text-accent-400"
+              className="font-medium text-brand-ink underline-offset-2 hover:underline"
             >
               Upgrade
             </button>
           ) : (
             <a
               href="/pricing/"
-              className="font-medium text-accent-700 underline-offset-2 hover:underline dark:text-accent-400"
+              className="font-medium text-brand-ink underline-offset-2 hover:underline"
             >
               Upgrade
             </a>
@@ -264,7 +264,7 @@ export function MatchesPanel({
                 Upload a resume under{' '}
                 <a
                   href="/dashboard/#cv"
-                  className="font-medium text-accent-700 underline-offset-2 hover:underline dark:text-accent-400"
+                  className="font-medium text-brand-ink underline-offset-2 hover:underline"
                 >
                   CV
                 </a>
@@ -285,7 +285,7 @@ export function MatchesPanel({
                 Press Find matches to score recent roles. Refine filters anytime under{' '}
                 <a
                   href="/dashboard/#cv"
-                  className="font-medium text-accent-700 underline-offset-2 hover:underline dark:text-accent-400"
+                  className="font-medium text-brand-ink underline-offset-2 hover:underline"
                 >
                   CV → Preferences
                 </a>

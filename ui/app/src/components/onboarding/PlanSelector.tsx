@@ -21,12 +21,12 @@ export function PlanSelector({ value, onChange, t }: Props) {
             key={p.id}
             className={`relative flex flex-col rounded-lg border-2 p-5 transition-colors ${
               on
-                ? 'border-accent-500 bg-accent-50 shadow-sm dark:bg-accent-900/20'
-                : 'border-gray-200 bg-white hover:border-gray-300 dark:border-navy-600 dark:bg-navy-800 dark:hover:border-navy-500'
+                ? 'border-brand bg-brand-soft shadow-sm'
+                : 'border-muted bg-surface hover:border-muted-strong'
             }`}
           >
             {p.highlight && (
-              <span className="absolute -top-2.5 right-3 rounded-full bg-navy-900 px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide text-white dark:bg-accent-600">
+              <span className="absolute -top-2.5 right-3 rounded-full bg-brand px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide text-white">
                 Full service
               </span>
             )}
@@ -38,27 +38,25 @@ export function PlanSelector({ value, onChange, t }: Props) {
               onClick={() => onChange(p.id)}
               className="flex flex-col items-start gap-1 text-left"
             >
-              <span className="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+              <span className="text-sm font-semibold uppercase tracking-wider text-secondary">
                 {p.name}
               </span>
-              <span className="text-xl font-bold text-gray-900 dark:text-white">
+              <span className="text-xl font-bold text-main">
                 US${p.price}
-                <span className="text-sm font-normal text-gray-500 dark:text-gray-400">
-                  {t('dash.perMonth')}
-                </span>
+                <span className="text-sm font-normal text-secondary">{t('dash.perMonth')}</span>
               </span>
-              <span className="mt-1 text-sm text-gray-600 dark:text-gray-300">{p.tagline}</span>
+              <span className="mt-1 text-sm text-secondary">{p.tagline}</span>
               {p.matchesPerWeek !== null ? (
-                <span className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                <span className="mt-1 text-xs text-secondary">
                   {t('onboard.matchesPerWeek').replace('{count}', String(p.matchesPerWeek))}
                 </span>
               ) : (
-                <span className="mt-1 text-xs font-medium text-accent-700">
+                <span className="mt-1 text-xs font-medium text-brand-ink">
                   70%+ fit · unlimited feed
                 </span>
               )}
               {p.meta.autoApply && (
-                <span className="mt-1 text-xs font-medium text-accent-700">
+                <span className="mt-1 text-xs font-medium text-brand-ink">
                   {t('onboard.includesAgent')}
                 </span>
               )}
@@ -68,7 +66,7 @@ export function PlanSelector({ value, onChange, t }: Props) {
               <button
                 type="button"
                 onClick={() => setExpanded(showAll ? null : p.id)}
-                className="text-xs font-medium text-accent-600 hover:text-accent-700"
+                className="text-xs font-medium text-brand-ink hover:text-brand-ink"
               >
                 {showAll
                   ? `${t('onboard.showLess')} ↑`
@@ -77,12 +75,9 @@ export function PlanSelector({ value, onChange, t }: Props) {
               {showAll && (
                 <ul className="mt-2 space-y-1">
                   {p.features.map((f) => (
-                    <li
-                      key={f}
-                      className="flex items-start gap-1.5 text-xs text-gray-500 dark:text-gray-400"
-                    >
+                    <li key={f} className="flex items-start gap-1.5 text-xs text-secondary">
                       <svg
-                        className="mt-0.5 h-3 w-3 shrink-0 text-emerald-500"
+                        className="mt-0.5 h-3 w-3 shrink-0 text-success-ink"
                         fill="none"
                         stroke="currentColor"
                         viewBox="0 0 24 24"

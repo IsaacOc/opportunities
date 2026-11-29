@@ -36,25 +36,23 @@ export function UsageChart({
           >
             <div className="flex h-full w-full items-end justify-center gap-px">
               <div className="flex w-1/2 flex-col-reverse" style={{ height: '100%' }}>
-                <Bar value={entry.delivered} max={maxVal} color="bg-accent-500" />
+                <Bar value={entry.delivered} max={maxVal} color="bg-brand" />
               </div>
               <div className="flex w-1/2 flex-col-reverse" style={{ height: '100%' }}>
-                <Bar value={entry.queued} max={maxVal} color="bg-blue-300" />
+                <Bar value={entry.queued} max={maxVal} color="bg-info-soft" />
               </div>
             </div>
-            <span className="text-[10px] text-gray-400 dark:text-gray-500">
-              {entry.week.slice(-5)}
-            </span>
+            <span className="text-xs text-secondary">{entry.week.slice(-5)}</span>
           </div>
         ))}
       </div>
-      <div className="mt-3 flex items-center justify-center gap-4 text-xs text-gray-500 dark:text-gray-400">
+      <div className="mt-3 flex items-center justify-center gap-4 text-xs text-secondary">
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-accent-500" />
+          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-brand" />
           {t('usage.delivered')}
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-blue-300" />
+          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-info-soft" />
           {t('usage.queued')}
         </span>
       </div>

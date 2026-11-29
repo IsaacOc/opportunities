@@ -74,12 +74,12 @@ export default function CategoryPage() {
 
       {q.isLoading && <SkeletonList />}
       {q.isError && (
-        <div className="mt-8 rounded-md bg-accent-500/10 p-4 text-sm text-red-500" role="alert">
+        <div className="mt-8 rounded-md bg-brand/10 p-4 text-sm text-danger-ink" role="alert">
           {t('error.categoryLoad')}{' '}
           <button
             type="button"
             onClick={() => q.refetch()}
-            className="font-medium underline hover:text-red-400"
+            className="font-medium underline hover:text-danger-ink"
           >
             {t('cta.retry')}
           </button>
@@ -98,7 +98,7 @@ export default function CategoryPage() {
                 </p>
                 <a
                   href="/jobs/"
-                  className="mt-3 inline-block text-sm font-medium text-accent-500 hover:text-accent-400"
+                  className="mt-3 inline-block text-sm font-medium text-brand-ink hover:text-brand-ink"
                 >
                   {t('category.browseAllJobs')}
                 </a>

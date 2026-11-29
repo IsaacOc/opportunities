@@ -259,7 +259,7 @@ export function CVDetailsTab() {
         </p>
         {present && (
           <p className="mt-2 text-sm">
-            <span className="font-medium text-emerald-700 dark:text-emerald-400">CV on file</span>
+            <span className="font-medium text-success-ink">CV on file</span>
             {cvMeta?.cv_version != null && (
               <span className="text-secondary"> · version {cvMeta.cv_version}</span>
             )}
@@ -269,7 +269,7 @@ export function CVDetailsTab() {
           </p>
         )}
         {lastFilled.length > 0 && (
-          <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100">
+          <div className="mt-3 rounded-lg border border-brand/30 bg-success-soft px-3 py-2 text-sm text-success-ink">
             Auto-filled from last upload:{' '}
             <span className="font-medium">
               {lastFilled.map((k) => k.replace(/_/g, ' ')).join(', ')}
@@ -482,9 +482,7 @@ export function CVDetailsTab() {
         >
           {saving ? 'Saving…' : dirty ? 'Save CV' : 'Saved'}
         </Button>
-        {dirty && (
-          <span className="text-xs text-amber-700 dark:text-amber-300">Unsaved changes</span>
-        )}
+        {dirty && <span className="text-xs text-warning-ink">Unsaved changes</span>}
       </div>
 
       {/* Paid ATS report + optional chat assist */}
@@ -506,11 +504,7 @@ export function CVDetailsTab() {
               >
                 {buyingReport ? 'Starting checkout…' : 'Get ATS report · $2'}
               </Button>
-              {!present && (
-                <span className="text-xs text-amber-700 dark:text-amber-300">
-                  Add CV content first
-                </span>
-              )}
+              {!present && <span className="text-xs text-warning-ink">Add CV content first</span>}
             </div>
             <p className="mt-3 text-xs text-secondary">
               Save your latest edits before purchasing. Delivery is by email after payment succeeds
@@ -529,7 +523,7 @@ export function CVDetailsTab() {
               <button
                 type="button"
                 onClick={() => preferenceChat.openRefine()}
-                className="mt-3 inline-flex items-center rounded-lg bg-navy-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-navy-800 dark:bg-accent-600 dark:hover:bg-accent-500"
+                className="mt-3 inline-flex items-center rounded-lg bg-brand px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-brand-deep"
               >
                 Open CV assistant
               </button>
@@ -749,7 +743,7 @@ function ChipEditor({
             key={v}
             type="button"
             onClick={() => onChange(values.filter((x) => x !== v))}
-            className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-0.5 text-xs text-gray-800 hover:bg-red-50 dark:bg-navy-700 dark:text-gray-200"
+            className="inline-flex items-center gap-1 rounded-full bg-surface-muted px-2.5 py-0.5 text-xs text-main hover:bg-danger-soft"
             title="Remove"
           >
             {v}

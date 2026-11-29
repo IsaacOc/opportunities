@@ -59,11 +59,7 @@ export function StawiAuth() {
   }, [resolvedTheme]);
 
   return (
-    <div
-      className="relative flex min-h-9 min-w-9 items-center justify-end"
-      aria-label="Account"
-      role="region"
-    >
+    <div className="relative flex min-h-10 min-w-10 items-center justify-end">
       <div ref={hostRef} className="flex items-center" />
     </div>
   );

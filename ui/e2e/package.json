@@ -9,6 +9,8 @@
   "devDependencies": {
     "@axe-core/playwright": "4.11.0",
     "@playwright/test": "1.65.1",
+    "chrome-launcher": "^1.2.0",
+    "lighthouse": "^12.8.2",
     "wrangler": "4.169.1"
   }
 }

@@ -355,7 +355,7 @@ function InfiniteSentinel({ onVisible, busy }: { onVisible: () => void; busy: bo
           role="status"
           aria-live="polite"
         >
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-muted-strong border-t-accent-500" />
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-muted-strong border-t-brand" />
           <LoadingMoreLabel />
         </div>
       ) : (

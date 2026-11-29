@@ -1,3 +1,4 @@
+import { BRAND } from '@design/brand';
 // UI string catalog. English is the canonical and only shipped language.
 // Keep this flat so missing-key fallbacks are a single lookup.
 
@@ -946,7 +947,7 @@ const en: Strings = {
   'dash.openingPayment': 'Opening payment…',
   'dash.payPerMonth': 'Pay',
   'dash.perMonth': '/month',
-  'dash.welcomeTitle': 'Welcome to Stawi Jobs!',
+  'dash.welcomeTitle': `Welcome to ${BRAND.name}`,
   'dash.welcomeBody':
     'We match you with the best opportunities across Africa. Start by completing your profile and setting your preferences.',
   'dash.welcomeDismiss': 'Dismiss',

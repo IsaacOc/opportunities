@@ -71,12 +71,12 @@ export function StatsRow({ compact }: { compact?: boolean }) {
 
   if (fetchError) {
     return (
-      <div className="flex items-center gap-3 rounded-xl border-0 bg-amber-50 p-4 shadow-sm ring-1 ring-amber-200 dark:bg-amber-900/20 dark:ring-amber-800">
-        <p className="text-sm text-amber-800 dark:text-amber-200">{t('dash.statsError')}</p>
+      <div className="flex items-center gap-3 rounded-xl border-0 bg-warning-soft p-4 shadow-sm ring-1 ring-warning/30">
+        <p className="text-sm text-warning-ink">{t('dash.statsError')}</p>
         <button
           type="button"
           onClick={loadStats}
-          className="ml-auto shrink-0 rounded-md bg-amber-100 px-3 py-1.5 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-200 dark:bg-amber-800 dark:text-amber-200 dark:hover:bg-amber-700"
+          className="ml-auto shrink-0 rounded-md bg-warning-soft px-3 py-1.5 text-xs font-medium text-warning-ink transition-colors hover:bg-warning-soft"
         >
           {t('cta.retry')}
         </button>

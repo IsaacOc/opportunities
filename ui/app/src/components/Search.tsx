@@ -74,9 +74,7 @@ export default function Search() {
           </svg>
           {t('search.filters')}
           {hasActiveFilters && (
-            <span className="rounded-full bg-accent-500 px-2 py-0.5 text-xs text-white">
-              &bull;
-            </span>
+            <span className="rounded-full bg-brand px-2 py-0.5 text-xs text-white">&bull;</span>
           )}
         </button>
         {hasActiveFilters && (

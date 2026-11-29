@@ -30,7 +30,7 @@ export function SearchForm({
       className="w-full"
       role="search"
     >
-      <div className="flex overflow-hidden rounded-xl border border-muted bg-surface shadow-sm focus-within:border-accent-500 focus-within:ring-1 focus-within:ring-accent-500">
+      <div className="flex overflow-hidden rounded-xl border border-muted bg-surface shadow-sm focus-within:border-focus focus-within:ring-1 focus-within:ring-focus">
         <div className="relative flex min-w-0 flex-1 items-center">
           <svg
             className="pointer-events-none absolute left-3 h-5 w-5 text-secondary"

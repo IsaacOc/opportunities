@@ -21,12 +21,12 @@ export function CompletePaymentPanel({ plan, status }: { plan: PlanId | null; st
           ? 'Complete checkout to unlock matches, digests, and your plan caps.'
           : 'Choose a plan to get AI matches and digests. Matching requires an active subscription.';
   return (
-    <div className="rounded-lg border border-amber-300 bg-amber-50 p-6 dark:border-amber-700 dark:bg-amber-900/20">
-      <p className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+    <div className="rounded-lg border border-warning/30 bg-warning-soft p-6">
+      <p className="text-xs font-semibold uppercase tracking-wide text-warning-ink">
         Action needed
       </p>
-      <h2 className="mt-2 text-xl font-bold text-gray-900 dark:text-white">{headline}</h2>
-      <p className="mt-1 text-sm text-gray-700 dark:text-gray-300">{body}</p>
+      <h2 className="mt-2 text-xl font-bold text-main">{headline}</h2>
+      <p className="mt-1 text-sm text-main">{body}</p>
       <div className="mt-4 flex flex-wrap gap-3">
         {plan && status !== 'cancelled' ? (
           <RetryCheckoutButton plan={plan} />
@@ -68,7 +68,7 @@ function RetryCheckoutButton({ plan }: { plan: PlanId }) {
       <Button variant="primary" size="sm" type="button" onClick={() => void go()} disabled={busy}>
         {busy ? 'Opening payment…' : `Pay $${info.price}/mo`}
       </Button>
-      {err && <p className="mt-2 text-xs text-red-700 dark:text-red-400">{err}</p>}
+      {err && <p className="mt-2 text-xs text-danger-ink">{err}</p>}
     </div>
   );
 }

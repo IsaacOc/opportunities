@@ -8,7 +8,7 @@ HUGO_BIN     := $(CURDIR)/bin/hugo
 
 .PHONY: deps build test test-integration run-crawler run-api run-worker run-ats run-calendar test-calendar gen-calendar \
         crawl-once infra-up infra-down \
-        ui-deps ui-build ui-dev ui-ats-dev ui-e2e \
+        ui-deps ui-build ui-dev ui-ats-dev ui-e2e ui-visual ui-visual-update ui-lighthouse ui-design-check \
         opportunity-kinds-link
 
 deps:
@@ -133,6 +133,23 @@ ui-build: $(HUGO_BIN)
 ui-e2e:
 	cd ui/e2e && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund
 	cd ui/e2e && npx playwright test
+
+# Visual regression (390 and 1440, light and dark) in the pinned Playwright
+# image; run `make ui-build` first. ui-visual-update rewrites the baselines.
+ui-visual:
+	ui/e2e/visual.sh
+
+ui-visual-update:
+	ui/e2e/visual.sh --update
+
+# Lighthouse budgets (mobile) for home, jobs and a job page, against a build
+# whose API points at the local fixture server. Run `make ui-build` first.
+ui-lighthouse:
+	cd ui/e2e && node lighthouse/run.mjs
+
+# Design-system checks: palette lock and token contrast.
+ui-design-check:
+	cd ui && node design/lint-colors.mjs && node --test design/*.test.mjs
 
 # Vite :5173 (app) / :5174 (admin) + Hugo :5171 + CF-redirects proxy :5170.
 # Browser entrypoint is always http://localhost:5170/ (proxy applies the
