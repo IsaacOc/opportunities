@@ -3,7 +3,8 @@
 // design/tailwind-preset.cjs. Do not add colours here.
 module.exports = {
   presets: [require('./design/tailwind-preset.cjs')],
-  content: ['./layouts/**/*.html', './content/**/*.md', './app/src/**/*.{ts,tsx}', './design/**/*.{css,ts}'],
+  // functions/: the Pages Functions emit server-rendered markup with these classes.
+  content: ['./layouts/**/*.html', './content/**/*.md', './app/src/**/*.{ts,tsx}', './design/**/*.{css,ts}', '../functions/**/*.ts'],
   theme: {
     extend: {
       // Long-form pages (about, terms, FAQ answers) on tokens, both themes.

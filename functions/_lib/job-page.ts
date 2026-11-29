@@ -15,7 +15,10 @@ import { kindRoute } from '../../ui/app/src/utils/opportunityHref';
 import { applyHost, displayTitle, monogram, rowDate, shortDate } from '../../ui/app/src/utils/listing';
 import { daysUntil } from '../../ui/app/src/utils/deadline';
 
-export const SITE_NAME = 'Stawi Jobs';
+import brand from '../../ui/data/brand.json';
+
+/** Product name, from the one brand config (ui/data/brand.json). */
+export const SITE_NAME: string = brand.name;
 
 export interface JobSnapshot {
   schema_version?: number;
@@ -230,8 +233,8 @@ export function buildMeta(snap: JobSnapshot, canonical: string): PageMeta {
           .join(' ');
   const body = plainText(snap.description_html ?? snap.description ?? '');
   return {
-    title: `${heading} — ${SITE_NAME}`,
-    ogTitle: `${heading} · Stawi`,
+    title: `${heading} · ${SITE_NAME}`,
+    ogTitle: `${heading} · ${SITE_NAME}`,
     description: truncate(body ? `${lead}. ${body}` : `${lead}.`, 160),
     canonical,
   };

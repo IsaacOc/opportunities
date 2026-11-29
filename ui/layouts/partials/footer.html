@@ -6,9 +6,8 @@
   <div class="container-page pb-8 pt-14 sm:pt-20">
     <div class="grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-[1.4fr_repeat(3,1fr)]">
       <div class="col-span-2 md:col-span-1">
-        <a href="/" class="inline-flex items-center gap-2 rounded-full" aria-label="{{ $brand.name }} home">
-          <img src="{{ $brand.markSvg }}" alt="" width="32" height="32" class="h-8 w-8">
-          <span class="text-xl font-bold tracking-tight text-inverse-on">{{ $brand.name }}</span>
+        <a href="/" class="inline-flex items-center rounded" aria-label="{{ $brand.name }} home">
+          {{ partial "brand-lockup.html" (dict "size" "lg" "inverse" true) }}
         </a>
         <p class="mt-4 max-w-xs text-sm">{{ $brand.tagline }} Browsing and applying are always free.</p>
       </div>
