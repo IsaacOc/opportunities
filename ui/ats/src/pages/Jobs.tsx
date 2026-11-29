@@ -25,8 +25,10 @@ export function Jobs() {
       await fn();
       await reload();
       toast(done);
+      return true;
     } catch (e) {
       toast(errorText(e), "error");
+      return false;
     } finally {
       setBusy("");
     }
@@ -124,7 +126,7 @@ export function Jobs() {
         onCancel={() => setClosing(null)}
         onConfirm={() => {
           const j = closing!;
-          void act(j.id, () => api.closeJob(j.id), "Job closed.").then(() => setClosing(null));
+          void act(j.id, () => api.closeJob(j.id), "Job closed.").then((ok) => ok && setClosing(null));
         }}
       />
     </>

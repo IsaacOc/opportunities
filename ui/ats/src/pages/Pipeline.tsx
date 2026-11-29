@@ -288,7 +288,7 @@ function JobPipeline({ job }: { job: Job }) {
         onCancel={() => setPending(null)}
         onConfirm={() => {
           const a = pending!.app;
-          void act(a.id, () => api.advance(a.id, "rejected"), `${candidateName(a.profile_id)} rejected.`).then(() => setPending(null));
+          void act(a.id, () => api.advance(a.id, "rejected"), `${candidateName(a.profile_id)} rejected.`).then((ok) => ok && setPending(null));
         }}
       />
       <ConfirmDialog
@@ -300,7 +300,7 @@ function JobPipeline({ job }: { job: Job }) {
         onCancel={() => setPending(null)}
         onConfirm={() => {
           const a = pending!.app;
-          void act(a.id, () => api.hire(a.id), `${candidateName(a.profile_id)} hired.`).then(() => setPending(null));
+          void act(a.id, () => api.hire(a.id), `${candidateName(a.profile_id)} hired.`).then((ok) => ok && setPending(null));
         }}
       />
       <AddCandidateDialog

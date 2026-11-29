@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
-import { useEscapeKey } from "@/hooks/useEscapeKey";
 import { useScrollLock } from "@/hooks/useScrollLock";
 
 interface ConfirmDialogProps {
@@ -29,8 +28,8 @@ export function ConfirmDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
 
+  // The trap handles Escape too; a second listener would cancel twice.
   useFocusTrap(dialogRef, open, onCancel);
-  useEscapeKey(onCancel, open);
   useScrollLock(open);
 
   useEffect(() => {
