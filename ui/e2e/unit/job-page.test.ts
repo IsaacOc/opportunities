@@ -55,7 +55,7 @@ describe('buildJobPosting', () => {
       datePosted: '2026-11-27T00:00:00Z',
       validThrough: '2026-12-27T23:59:59Z',
       url: URL_,
-      identifier: { '@type': 'PropertyValue', name: 'Stawi Jobs', value: 'canon-1' },
+      identifier: { '@type': 'PropertyValue', name: 'Stawi CV', value: 'canon-1' },
       hiringOrganization: { '@type': 'Organization', name: 'Safaricom' },
       directApply: false,
       employmentType: 'FULL_TIME',
@@ -127,16 +127,16 @@ describe('buildJobPosting', () => {
 describe('meta and head', () => {
   it('title, description and canonical describe the job', () => {
     const m = buildMeta(snap(), URL_);
-    expect(m.title).toBe('Data Analyst at Safaricom — Stawi Jobs');
+    expect(m.title).toBe('Data Analyst at Safaricom — Stawi CV');
     expect(m.description).toBe('Safaricom is hiring a Data Analyst in Nairobi, Kenya. Analyse data.');
     expect(m.canonical).toBe(URL_);
   });
 
   it('decodes entities in scraped titles and escapes everything it emits', () => {
     const m = buildMeta(snap({ title: 'IT &amp; Ops "<b>"' }), URL_);
-    expect(m.title).toBe('IT & Ops "<b>" at Safaricom — Stawi Jobs');
+    expect(m.title).toBe('IT & Ops "<b>" at Safaricom — Stawi CV');
     const head = headTags(m, { noindex: true });
-    expect(head).toContain('<title>IT &amp; Ops &quot;&lt;b&gt;&quot; at Safaricom — Stawi Jobs</title>');
+    expect(head).toContain('<title>IT &amp; Ops &quot;&lt;b&gt;&quot; at Safaricom — Stawi CV</title>');
     expect(head).toContain('<meta name="robots" content="noindex">');
     expect(headTags(m, { noindex: false })).not.toContain('robots');
   });

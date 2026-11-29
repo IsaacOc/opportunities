@@ -946,7 +946,7 @@ const en: Strings = {
   'dash.openingPayment': 'Opening payment…',
   'dash.payPerMonth': 'Pay',
   'dash.perMonth': '/month',
-  'dash.welcomeTitle': 'Welcome to Stawi Jobs!',
+  'dash.welcomeTitle': 'Welcome to Stawi CV!',
   'dash.welcomeBody':
     'We match you with the best opportunities across Africa. Start by completing your profile and setting your preferences.',
   'dash.welcomeDismiss': 'Dismiss',

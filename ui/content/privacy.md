@@ -1,11 +1,11 @@
 ---
 title: "Privacy Policy"
-description: "How Stawi Opportunities collects, uses, and protects your data."
+description: "How Stawi CV collects, uses, and protects your data."
 ---
 
 _Last updated: April 2026._
 
-This policy explains what data Stawi Opportunities ("we", "us") collects when you
+This policy explains what data Stawi CV ("we", "us") collects when you
 use opportunities.stawi.org (and its alias jobs.stawi.org), why we collect it,
 and what we do with it.
 

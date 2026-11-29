@@ -1,6 +1,6 @@
 baseURL = "https://stawicv.com/"
 languageCode = "en"
-title = "Stawi Jobs"
+title = "Stawi CV"
 
 [params]
   description = "Sign in for personalized job matches and connect with employers looking for candidates like you."
