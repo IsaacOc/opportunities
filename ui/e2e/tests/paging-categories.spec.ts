@@ -1,5 +1,5 @@
 import { readdirSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test';
 import { mockBackends } from '../support/mock';
 
 test.describe('list paging uses the API cursors as opaque tokens', () => {
@@ -68,13 +68,12 @@ test.describe('categories', () => {
   });
 
   test('a category page for one type asks search for that type and category, and is named for both', async ({ page }) => {
-    const calls = await mockBackends(page);
+    await mockBackends(page);
     await page.goto('/categories/education/?kind=scholarship');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Education Scholarships');
-    await expect(page.getByTestId('listing-status')).not.toHaveText(/Loading/);
-    expect(
-      calls.some((c) => c.startsWith('/opportunities/api/search?') && c.includes('kind=scholarship') && c.includes('category=education'))
-    ).toBe(true);
+    // Server-rendered with kind=scholarship&category=education: only that row.
+    await expect(page.getByTestId('job-row-title')).toHaveText(['DAAD Masters Scholarship 2027']);
+    await expect(page.getByRole('link', { name: 'DAAD Masters Scholarship 2027' })).toHaveAttribute('href', /^\/scholarships\//);
   });
 
   test('every curated category page (content/categories) is served as itself', async ({ request }) => {

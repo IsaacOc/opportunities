@@ -40,11 +40,13 @@ export const JOBS = [
   job({
     slug: 'enterprise-project-manager-at-canonical-2deb8f55',
     title: 'Enterprise Project Manager',
+    category: 'management',
     snippet: 'Deliver programs and projects within schedule, scope and budget.',
   }),
   job({
     slug: 'registered-nurse-at-aga-khan-hospital-1a2b3c4d',
     title: 'Registered Nurse',
+    category: 'healthcare',
     company: 'Aga Khan University Hospital',
     location_text: 'Kampala, Uganda',
     country: 'UG',
@@ -73,7 +75,7 @@ export const JOBS = [
 
 /** One listing of each non-job type (list pages and detail pages). */
 export const OTHER_KINDS = [
-  job({ slug: 'daad-masters-scholarship-2027-abcdef01', title: 'DAAD Masters Scholarship 2027', company: 'DAAD', kind: 'scholarship', country: 'DE', location_text: 'Bonn, Germany' }),
+  job({ slug: 'daad-masters-scholarship-2027-abcdef01', title: 'DAAD Masters Scholarship 2027', company: 'DAAD', kind: 'scholarship', category: 'education', country: 'DE', location_text: 'Bonn, Germany' }),
   job({ slug: 'supply-of-laptops-tender-kra-1234abcd', title: 'Supply of Laptops', company: 'Kenya Revenue Authority', kind: 'tender' }),
   job({ slug: 'cloud-credits-deal-5678abcd', title: 'Cloud Credits for Startups', company: 'Acme Cloud', kind: 'deal' }),
   job({ slug: 'seed-grant-for-agritech-9abc1234', title: 'Seed Grant for Agritech', company: 'Mastercard Foundation', kind: 'funding' }),

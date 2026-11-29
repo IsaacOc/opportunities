@@ -1,0 +1,36 @@
+User-agent: *
+Allow: /
+
+# Listing pages (/jobs/<slug>/ and the other types) are server-rendered and
+# listed in the sitemap index below. Account and sign-in pages are not content.
+Disallow: /auth/
+Disallow: /login/
+Disallow: /admin/
+Disallow: /dashboard/
+Disallow: /onboarding/
+
+# Short-link hops are tracking infra, not content. No value in indexing.
+# The redirect service also emits X-Robots-Tag: noindex, nofollow on the
+# /r/{slug} response itself as a belt-and-braces measure.
+Disallow: /r/
+
+# Query-parameter variants (sort, filter, page, search) produce duplicate
+# or thin content. Allow bots to hit the clean canonical URL only.
+Disallow: /*?sort=
+Disallow: /*?filter=
+Disallow: /*?page=
+Disallow: /*?q=
+
+# R2 snapshot JSON is API-shaped and not a user destination. Indexing it
+# produces confusing search results pointing at raw JobSnapshot blobs.
+Disallow: /jobs/*.json$
+
+# Block our own crawler explicitly. The anti-loop blocklist in
+# pkg/pipeline/handlers/source_expand.go already rejects stawi.org hosts
+# during URL discovery, but this makes the intent visible at the robots
+# layer too so third-party crawlers (or a misconfigured self-crawl)
+# can't feed our content back into our ingestion.
+User-agent: opportunities-bot
+Disallow: /
+
+Sitemap: https://opportunities.stawi.org/sitemap.xml

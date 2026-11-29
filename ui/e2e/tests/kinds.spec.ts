@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { mockBackends } from '../support/mock';
+import { expect, test } from '../support/test';
+import { islandReady, mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
 import { OTHER_KINDS } from '../fixtures/data.mjs';
 
@@ -19,12 +19,13 @@ for (const t of TYPES) {
     const res = await request.get(t.path, { maxRedirects: 0 });
     expect(res.status()).toBe(200);
 
-    const calls = await mockBackends(page);
+    await mockBackends(page);
     await page.goto(t.path);
     await expect(page.getByRole('heading', { level: 1, name: t.heading })).toBeVisible();
+    // Server-rendered with kind=<type>: the row is in the HTML.
     const row = page.getByRole('link', { name: item.title });
     await expect(row).toHaveAttribute('href', `${t.path}${item.slug}/`);
-    expect(calls.some((c) => c.includes('/api/search?') && c.includes(`kind=${t.kind}`))).toBe(true);
+    await islandReady(page, 'mount-listing');
     // Only this type is listed.
     await expect(page.getByTestId('job-row-title')).toHaveCount(1);
 
@@ -45,18 +46,19 @@ for (const t of TYPES) {
   });
 }
 
-test('/jobs/ asks for jobs only, with exactly the request preloaded in <head>', async ({ page }) => {
+test('/jobs/ lists jobs only, server-rendered, with no first-page request or stray preload', async ({ page }) => {
   const warnings: string[] = [];
   page.on('console', (m) => {
     if (/preload/i.test(m.text())) warnings.push(m.text());
   });
   const calls = await mockBackends(page);
   await page.goto('/jobs/');
-  await expect(page.getByTestId('job-row-title').first()).toBeVisible();
+  await islandReady(page, 'mount-listing');
   await page.waitForLoadState('networkidle');
-  expect(calls.filter((c) => c.startsWith('/opportunities/api/search?'))).toEqual([
-    '/opportunities/api/search?kind=job&sort=recent&limit=25',
-  ]);
+  const hrefs = await page.locator('[data-testid="listing-results"] a').evaluateAll((as) => as.map((a) => a.getAttribute('href')!));
+  expect(hrefs.length).toBeGreaterThan(0);
+  expect(hrefs.every((h) => h.startsWith('/jobs/'))).toBe(true);
+  expect(calls.filter((c) => c.startsWith('/opportunities/api/search?'))).toEqual([]);
   expect(warnings).toEqual([]);
 });
 

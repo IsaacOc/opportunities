@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test';
 import { mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
 import { FIXTURE_PAGE, LONG_TITLE } from '../fixtures/data.mjs';
@@ -62,11 +62,11 @@ test.describe('search and lists', () => {
   });
 
   test('a country page always filters to its country', async ({ page }) => {
-    const calls = await mockBackends(page);
+    await mockBackends(page);
     await page.goto('/l/ug/');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Jobs in Uganda.');
+    // Server-rendered with country=UG.
     await expect(page.getByTestId('job-row-title')).toHaveText(['Registered Nurse']);
-    expect(calls.some((c) => c.includes('/api/search?') && c.includes('country=UG'))).toBe(true);
     // The fixed filter is not offered as a removable chip.
     await expect(page.getByRole('button', { name: /Remove filter: Uganda/ })).toHaveCount(0);
   });

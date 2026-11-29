@@ -11,6 +11,7 @@ import { employmentTypeLabel, enumKey, remoteTypeLabel, seniorityLabel } from '@
 import { categoryLabel } from '@/utils/format';
 import { countryName } from '@/utils/listing';
 import { KINDS, kindMeta, type KindMeta } from '@design/kinds';
+import { useIsland, type IslandEnv } from '@/ssr/island';
 import {
   activeFilterCount,
   FILTER_KEYS,
@@ -33,6 +34,22 @@ export interface ListingBrowserProps {
   showSearch?: boolean;
   /** Text typed into the pre-hydration form before the island mounted. */
   typed?: { q: string; l: string };
+  /** The page's query string and path (from the island environment, so SSR works). */
+  search?: string;
+  pathname?: string;
+}
+
+/** The /api/search request for a list state: one definition for the island and the server renderer. */
+export function searchParamsFor(kind: string, state: ListingState): SearchParams {
+  const q = [state.q, state.l].filter(Boolean).join(' ') || undefined;
+  return {
+    kind,
+    q,
+    ...state.filters,
+    sort: state.sort,
+    limit: PAGE_SIZE,
+    cursor: state.cursor || undefined,
+  };
 }
 
 const GROUPS: { key: FilterKey; label: string; option: (v: string) => string }[] = [
@@ -61,13 +78,13 @@ export function ListingBrowser({
   fixed = {},
   showSearch = true,
   typed,
+  search = '',
+  pathname = '/',
 }: ListingBrowserProps) {
   const meta = kindMeta(kind);
   // A page's fixed filters never change after mount.
   const [fixedStable] = useState(fixed);
-  const [state, setState] = useState<ListingState>(() =>
-    readState(typeof window === 'undefined' ? '' : window.location.search, fixedStable)
-  );
+  const [state, setState] = useState<ListingState>(() => readState(search, fixedStable));
   const [sheetOpen, setSheetOpen] = useState(false);
   const resultsRef = useRef<HTMLHeadingElement>(null);
 
@@ -108,17 +125,7 @@ export function ListingBrowser({
     update({ filters, page: 1 });
   };
 
-  const params = useMemo<SearchParams>(() => {
-    const q = [state.q, state.l].filter(Boolean).join(' ') || undefined;
-    return {
-      kind: meta.kind,
-      q,
-      ...state.filters,
-      sort: state.sort,
-      limit: PAGE_SIZE,
-      cursor: state.cursor || undefined,
-    };
-  }, [state, meta.kind]);
+  const params = useMemo<SearchParams>(() => searchParamsFor(meta.kind, state), [state, meta.kind]);
 
   const query = useQuery({
     queryKey: QUERY_KEYS.SEARCH(params as Record<string, unknown>),
@@ -163,7 +170,7 @@ export function ListingBrowser({
       ? update({ page: prevPage, cursor: prevCursor }, { push: true, scroll: true })
       : update({ page: 1 }, { push: true, scroll: true });
   const hrefFor = (page: number, cursor: string) =>
-    window.location.pathname + writeState({ ...state, page, cursor }, fixedStable);
+    pathname + writeState({ ...state, page, cursor }, fixedStable);
   const refreshing = query.isFetching && !!query.data;
 
   const statusText = firstLoad
@@ -599,24 +606,41 @@ function NoResults({
   );
 }
 
-/** Island entry: reads its settings from the mount element's data attributes. */
-export default function ListingIsland() {
-  const el = typeof document !== 'undefined' ? document.getElementById('mount-listing') : null;
-  const d = el?.dataset ?? {};
-  const params = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
+/** What a list island renders from: its mount's data-* and the page URL (browser or server). */
+export function listingConfig(env: IslandEnv): {
+  kind: string;
+  fixed: Partial<Record<FilterKey, string>>;
+  search: string;
+  titled: boolean;
+} {
+  const d = env.dataset;
+  const params = new URLSearchParams(env.search);
   const queryKind = d.kindFromQuery ? params.get('kind')?.toLowerCase() : undefined;
   const kind = (queryKind && KINDS.some((k) => k.kind === queryKind) ? queryKind : d.kind) || 'job';
   const fixed: Partial<Record<FilterKey, string>> = {};
   if (d.country) fixed.country = d.country.toUpperCase();
   if (d.category) fixed.category = d.category;
   // /categories/<slug>/ shell: the category comes from the path.
-  if (d.categoryFromPath && typeof window !== 'undefined') {
-    const m = window.location.pathname.match(/^\/categories\/([^/]+)\/?$/);
+  if (d.categoryFromPath) {
+    const m = env.pathname.match(/^\/categories\/([^/]+)\/?$/);
     if (m) fixed.category = decodeURIComponent(m[1]!);
   }
+  return { kind, fixed, search: env.search, titled: !!d.categoryFromPath || !!queryKind };
+}
+
+/** The first-page request the island makes, for the server renderer (ssr/render.tsx). */
+export function listingFirstRequest(env: IslandEnv): SearchParams {
+  const c = listingConfig(env);
+  return searchParamsFor(kindMeta(c.kind).kind, readState(c.search, c.fixed));
+}
+
+/** Island entry: settings come from the island environment (mount data-* and URL). */
+export default function ListingIsland() {
+  const env = useIsland();
+  const { kind, fixed, search, titled } = listingConfig(env);
   useEffect(() => {
     // Name the page after its category and type ("Education scholarships").
-    if (!d.categoryFromPath && !queryKind) return;
+    if (!titled) return;
     const meta = kindMeta(kind);
     const label = fixed.category ? categoryLabel(fixed.category) : '';
     const title = label ? `${label} ${meta.kind === 'job' ? 'jobs' : meta.label}` : meta.label;
@@ -627,9 +651,19 @@ export default function ListingIsland() {
     document.title = document.title.replace(/^[^·]+/, `${title} `);
   }, []);
   // Keep anything typed into the static form while the script was loading.
+  const el = typeof document !== 'undefined' ? document.getElementById('mount-listing') : null;
   const typed = {
     q: el?.querySelector<HTMLInputElement>('input[name="q"]')?.value.trim() ?? '',
     l: el?.querySelector<HTMLInputElement>('input[name="l"]')?.value.trim() ?? '',
   };
-  return <ListingBrowser kind={kind} fixed={fixed} showSearch={d.search !== '0'} typed={typed} />;
+  return (
+    <ListingBrowser
+      kind={kind}
+      fixed={fixed}
+      search={search}
+      pathname={env.pathname}
+      showSearch={env.dataset.search !== '0'}
+      typed={typed}
+    />
+  );
 }

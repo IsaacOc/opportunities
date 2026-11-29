@@ -69,6 +69,22 @@ describe('islands under react-dom/server', () => {
     expect(html).toContain('1 job');
   });
 
+  it('renders pagination links server-side from the island path', () => {
+    const html = withQuery(<ListingBrowser kind="job" pathname="/jobs/" />, (qc) =>
+      qc.setQueryData(['search', { kind: 'job', sort: 'recent', limit: 25 }], {
+        query: '',
+        results: [row],
+        total: 60,
+        limit: 25,
+        has_more: true,
+        cursor_next: 'k2',
+        facets: { category: [], remote_type: [], employment_type: [], seniority: [], country: [] },
+        sort: 'recent',
+      })
+    );
+    expect(html).toContain('href="/jobs/?cursor=k2&amp;page=2"');
+  });
+
   it('the island entry, rows, home panels and the category directory render too', () => {
     expect(() => withQuery(<ListingIsland />)).not.toThrow();
     expect(
