@@ -60,6 +60,13 @@ test.describe('search and lists', () => {
     expect(new URL(page.url()).searchParams.get('q')).toBe('analyst');
   });
 
+  test('a stale ?page= past the end lands on the last page', async ({ page }) => {
+    await mockBackends(page);
+    await page.goto('/jobs/?page=99');
+    await expect(page.getByTestId('job-row-title')).toHaveCount(5);
+    expect(new URL(page.url()).searchParams.get('page')).toBeNull();
+  });
+
   test('a country page always filters to its country', async ({ page }) => {
     const calls = await mockBackends(page);
     await page.goto('/l/ug/');
@@ -121,6 +128,8 @@ test.describe('phone layout', () => {
     await expect(sheet).toBeVisible();
     await sheet.getByRole('button', { name: /^Uganda/ }).click();
     await expect(sheet.getByRole('button', { name: 'Show 1 job' })).toBeVisible();
+    // Choosing a filter keeps focus on it (the trap must not jump back to Close).
+    await expect(sheet.getByRole('button', { name: /^Uganda/ })).toBeFocused();
     await sheet.getByRole('button', { name: 'Show 1 job' }).click();
     await expect(sheet).toBeHidden();
     await expect(page.getByTestId('job-row-title')).toHaveText(['Registered Nurse']);

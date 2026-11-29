@@ -75,15 +75,17 @@ export function ListingBrowser({
     return () => window.removeEventListener('popstate', onPop);
   }, [fixedStable]);
 
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const update = useCallback(
     (next: Partial<ListingState>, opts: { push?: boolean; scroll?: boolean } = {}) => {
-      setState((prev) => {
-        const s = { ...prev, ...next };
-        const url = window.location.pathname + writeState(s, fixedStable);
-        if (opts.push) window.history.pushState({}, '', url);
-        else window.history.replaceState({}, '', url);
-        return s;
-      });
+      // History is written outside the state updater (updaters may run twice).
+      const s = { ...stateRef.current, ...next };
+      stateRef.current = s;
+      const url = window.location.pathname + writeState(s, fixedStable);
+      if (opts.push) window.history.pushState({}, '', url);
+      else window.history.replaceState({}, '', url);
+      setState(s);
       if (opts.scroll) {
         requestAnimationFrame(() => {
           resultsRef.current?.scrollIntoView({ block: 'start' });
@@ -130,6 +132,14 @@ export function ListingBrowser({
   );
   const filterCount = activeFilterCount(state, fixedStable);
   const firstLoad = query.isLoading && !query.data;
+
+  // A stale ?page= past the end (old bookmark, shrunk results): go to the last page.
+  useEffect(() => {
+    if (!query.data || query.isFetching) return;
+    if (results.length === 0 && state.page > 1 && total > 0) {
+      update({ page: Math.max(1, Math.ceil(total / PAGE_SIZE)) });
+    }
+  }, [query.data, query.isFetching, results.length, state.page, total, update]);
   const refreshing = query.isFetching && !!query.data;
 
   const statusText = firstLoad
