@@ -31,7 +31,7 @@ categories:
   - category: "Billing & Plans"
     questions:
       - q: "What do I get with Starter?"
-        a: "Starter ($10/month): up to 5 AI matches per week, match scores, email digests and the employer apply links. You apply yourself."
+        a: "Starter ($10 one-month pass): up to 5 AI matches per week, match scores, email digests and the employer apply links. You apply yourself."
       - q: "Do you auto-apply to jobs for me?"
         a: "Not today. We open the employer apply page and can track that you applied. True auto-apply is not offered until we can do it reliably."
       - q: "Can I cancel any time?"
