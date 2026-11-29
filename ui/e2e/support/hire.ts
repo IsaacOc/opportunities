@@ -9,7 +9,17 @@ type App = { id: string; job_id: string; profile_id: string; stage: string; sour
  * Hire e2e tests. Mutations persist for the page's lifetime, so a test can
  * post a job and then find it in the list. `calls` records every method.
  */
-export function hireBackend(seed: { jobs?: Job[]; apps?: App[] } = {}) {
+export function hireBackend(
+  seed: {
+    jobs?: Job[];
+    apps?: App[];
+    /** Candidate side: the signed-in person's own applications (with job_title). */
+    myApps?: (App & { job_title?: string })[];
+    /** Interviews per application id; slots per interview id. */
+    interviews?: Record<string, { id: string; status: string; slot_start?: string }[]>;
+    slots?: Record<string, { start: string; end: string }[]>;
+  } = {}
+) {
   const jobs: Job[] = [...(seed.jobs ?? [])];
   const apps: App[] = [...(seed.apps ?? [])];
   const calls: { method: string; body: Record<string, unknown> }[] = [];
@@ -50,7 +60,9 @@ export function hireBackend(seed: { jobs?: Job[]; apps?: App[] } = {}) {
       return { application: a };
     },
     HireApplication: (b) => ({ application: Object.assign(apps.find((x) => x.id === b.id)!, { stage: 'hired' }) }),
-    ListMyApplications: () => ({ applications: [] }),
+    ListMyApplications: () => ({ applications: seed.myApps ?? [] }),
+    ListInterviews: (b) => ({ interviews: seed.interviews?.[String(b.application_id)] ?? [] }),
+    ListInterviewSlots: (b) => ({ slots: seed.slots?.[String(b.interview_id)] ?? [] }),
   };
 
   async function install(page: Page) {

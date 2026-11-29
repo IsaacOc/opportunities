@@ -407,10 +407,13 @@ export function SlotDialog({
   booking,
   onClose,
   onBooked,
+  audience = "employer",
 }: {
   booking: { id: string; slots: Slot[]; name: string } | null;
   onClose: () => void;
   onBooked: () => void;
+  /** Who is picking: the employer sets hours; a candidate can only wait for new times. */
+  audience?: "employer" | "candidate";
 }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -430,16 +433,30 @@ export function SlotDialog({
   return (
     <Dialog open={!!booking} title={`Pick a time with ${booking?.name ?? ""}`} onClose={onClose} sheet>
       {booking && booking.slots.length === 0 ? (
-        <EmptyState
-          title="No free times"
-          action={
-            <button type="button" className="btn-primary btn-sm" onClick={() => navigate("settings")}>
-              Set your hours
-            </button>
-          }
-        >
-          Set the hours you can interview in Settings, then try again.
-        </EmptyState>
+        audience === "candidate" ? (
+          <EmptyState
+            title="No times open yet"
+            action={
+              <button type="button" className="btn-secondary btn-sm" onClick={onClose}>
+                Close
+              </button>
+            }
+          >
+            The employer has no open interview times right now. Check back later, or wait for them to
+            contact you.
+          </EmptyState>
+        ) : (
+          <EmptyState
+            title="No free times"
+            action={
+              <button type="button" className="btn-primary btn-sm" onClick={() => navigate("settings")}>
+                Set your hours
+              </button>
+            }
+          >
+            Set the hours you can interview in Settings, then try again.
+          </EmptyState>
+        )
       ) : (
         <ul className="grid grid-cols-1 gap-2 pb-4 sm:grid-cols-2">
           {booking?.slots.slice(0, 12).map((s) => (

@@ -39,6 +39,7 @@ export function MyInterviews() {
         </ul>
       )}
       <SlotDialog
+        audience="candidate"
         booking={booking}
         onClose={() => setBooking(null)}
         onBooked={() => {

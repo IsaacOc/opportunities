@@ -17,7 +17,7 @@ const SEED = {
   ],
 };
 
-async function signIn(page: Page, seed = SEED) {
+async function signIn(page: Page, seed: Parameters<typeof hireBackend>[0] = SEED) {
   await mockBackends(page);
   await mockIdp(page);
   const backend = hireBackend(structuredClone(seed));
@@ -37,6 +37,12 @@ test.describe('Hire signed out', () => {
     const res = await request.get(src!);
     expect(res.status()).toBe(200);
     expect(res.headers()['content-type']).toContain('javascript');
+    // Same for the stylesheet: the /ats/* SPA rewrite must not swallow assets.
+    const css = html.match(/href="(\/ats\/assets\/[^"]+\.css)"/)?.[1];
+    expect(css).toBeTruthy();
+    const cssRes = await request.get(css!);
+    expect(cssRes.status()).toBe(200);
+    expect(cssRes.headers()['content-type']).toContain('text/css');
   });
 
   test('landing explains Hire and Sign in starts OIDC with the Hire callback', async ({ page }) => {
@@ -201,3 +207,22 @@ for (const scheme of ['light', 'dark'] as const) {
     });
   });
 }
+
+test.describe('Hire: candidate side', () => {
+  test('with no open times, a candidate is told to wait, not to set employer hours', async ({ page }) => {
+    await signIn(page, {
+      ...SEED,
+      myApps: [{ id: 'app_9', job_id: 'job_x', job_title: 'Data Analyst', profile_id: 'me', stage: 'interview', source: 'apply', status: 'active' }],
+      interviews: { app_9: [{ id: 'iv_1', status: 'proposed' }] },
+      slots: { iv_1: [] },
+    } as Parameters<typeof signIn>[1]);
+    await page.goto('/ats/interviews/');
+    await page.getByRole('button', { name: 'Choose an interview time' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('No times open yet');
+    await expect(dialog).toContainText('The employer has no open interview times');
+    await expect(dialog.getByRole('button', { name: 'Set your hours' })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close' }).first().click();
+    await expect(dialog).toBeHidden();
+  });
+});
