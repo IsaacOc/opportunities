@@ -7,6 +7,9 @@ import freeTierJson from '../data/free_tier.json';
 export interface Brand {
   name: string;
   shortName: string;
+  /** The name split for the lockup: [logo word, accent in green caps]. */
+  wordmark: string[];
+  siteUrl: string;
   tagline: string;
   description: string;
   hireName: string;
@@ -15,6 +18,9 @@ export interface Brand {
   parentName: string;
   parentUrl: string;
   supportEmail: string;
+  /** Wordmark image (light and dark backgrounds) and the leaf mark (favicon, small spaces). */
+  logo: string;
+  logoDark: string;
   markSvg: string;
   ogImage: string;
   themeColor: string;

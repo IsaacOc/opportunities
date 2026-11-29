@@ -1,1 +1,0 @@
-import{j as r}from"./client-D3nrscH7.js";function t(e){return r("/api/search",e)}function a(e){return r("/api/categories",{kind:e})}function i(e={}){return r("/api/feed",e)}export{i as f,a as l,t as s};
