@@ -9,7 +9,7 @@ import { EmptyState, ErrorState, PageHeader, SkeletonList, useToast } from "../c
 
 function statusText(j: Job): string {
   if (j.status === "closed") return "Closed";
-  return j.visibility === "public" ? `Open · Listed on ${BRAND.name}` : "Open · Not listed yet";
+  return j.visibility === "published" ? `Open · Listed on ${BRAND.name}` : "Open · Not listed yet";
 }
 
 export function Jobs() {
@@ -76,7 +76,7 @@ export function Jobs() {
                     Candidates
                   </button>
                   {j.status !== "closed" &&
-                    (j.visibility === "public" ? (
+                    (j.visibility === "published" ? (
                       <button
                         type="button"
                         className="btn-secondary btn-sm"

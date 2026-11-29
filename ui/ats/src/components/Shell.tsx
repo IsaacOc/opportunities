@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { BRAND } from "@design/brand";
 import { SECTIONS, hrefFor, navigate, type Section } from "../router";
+import { Lockup } from "./Lockup";
 
 const ICONS: Record<Section, ReactNode> = {
   today: <path d="M4 5h16v15H4zM4 10h16M9 3v4M15 3v4" />,
@@ -24,8 +25,7 @@ export function HireHeader({ children }: { children?: ReactNode }) {
     <header className="sticky top-0 z-40 px-2 pt-2 sm:px-3 sm:pt-3">
       <div className="mx-auto flex min-h-[60px] max-w-container items-center justify-between gap-3 rounded-full bg-nav-bg/95 py-2 pl-4 pr-2 shadow-nav backdrop-blur-xl sm:pl-5">
         <a href={hrefFor("today")} className="flex shrink-0 items-center gap-2 rounded-full" aria-label={`${BRAND.hireName} home`}>
-          <img src={BRAND.markSvg} alt="" width={32} height={32} className="h-8 w-8" />
-          <span className="text-xl font-bold tracking-tight">{BRAND.hireName}</span>
+          <Lockup product={BRAND.hireName.replace(BRAND.parentName, "").trim()} />
         </a>
         <div className="flex items-center gap-1.5">
           <a href="/" className="btn-ghost btn-sm hidden sm:inline-flex">

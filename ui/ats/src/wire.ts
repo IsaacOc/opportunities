@@ -1,0 +1,165 @@
+/**
+ * Wire shapes of ats.v1 over Connect JSON, and their mapping to the app's
+ * types (api.ts).
+ *
+ * Connect JSON is protojson: field names are lowerCamelCase and fields at
+ * their zero value ("", 0, false, []) are left out entirely. Every wire field
+ * is therefore optional here, and each mapper fills the defaults so pages
+ * never see undefined. ui/e2e/fixtures/hire-recorded.json holds real
+ * responses (recorded by apps/ats/tests/wire_record_test.go) and the mappers
+ * are tested against it.
+ */
+import type { Application, Availability, Dashboard, Interview, Job, Slot, TalentHit } from "./api";
+
+export type WireJob = {
+  id?: string;
+  tenantId?: string;
+  partitionId?: string;
+  title?: string;
+  description?: string;
+  location?: string;
+  status?: string;
+  visibility?: string;
+  opportunityId?: string;
+  publishedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type WireApplication = {
+  id?: string;
+  jobId?: string;
+  profileId?: string;
+  candidateId?: string;
+  stage?: string;
+  source?: string;
+  sourceRef?: string;
+  status?: string;
+  summary?: string;
+  score?: number;
+  createdAt?: string;
+  updatedAt?: string;
+  jobTitle?: string;
+};
+
+export type WireTalentHit = { profileId?: string; candidateId?: string; score?: number; summary?: string };
+
+export type WireInterview = {
+  id?: string;
+  applicationId?: string;
+  type?: string;
+  durationMin?: number;
+  panel?: string[];
+  status?: string;
+  slotStart?: string;
+  slotEnd?: string;
+  jobTitle?: string;
+  candidateProfileId?: string;
+};
+
+export type WireSlot = { start?: string; end?: string };
+
+export type WireDashboard = {
+  openJobs?: number;
+  activeApplications?: number;
+  interviewsThisWeek?: number;
+  upcomingInterviews?: WireInterview[];
+  needsAttention?: string[];
+};
+
+export type WireAvailability = {
+  profileId?: string;
+  timezone?: string;
+  rules?: { weekday?: number; start?: string; end?: string }[];
+  exceptions?: { date?: string; blocked?: boolean }[];
+};
+
+const s = (v: string | undefined) => v ?? "";
+const opt = (v: string | undefined) => (v ? v : undefined);
+
+export function toJob(w: WireJob | undefined): Job {
+  const j = w ?? {};
+  return {
+    id: s(j.id),
+    title: s(j.title),
+    description: s(j.description),
+    location: s(j.location),
+    status: s(j.status),
+    visibility: s(j.visibility),
+    opportunity_id: opt(j.opportunityId),
+  };
+}
+
+export function toApplication(w: WireApplication | undefined): Application {
+  const a = w ?? {};
+  return {
+    id: s(a.id),
+    job_id: s(a.jobId),
+    profile_id: s(a.profileId),
+    candidate_id: opt(a.candidateId),
+    stage: s(a.stage),
+    source: s(a.source),
+    status: s(a.status),
+    summary: opt(a.summary),
+    score: a.score,
+    job_title: opt(a.jobTitle),
+  };
+}
+
+export function toTalentHit(w: WireTalentHit | undefined): TalentHit {
+  const h = w ?? {};
+  return {
+    profile_id: s(h.profileId),
+    candidate_id: opt(h.candidateId),
+    score: h.score,
+    summary: opt(h.summary),
+  };
+}
+
+/** The app's TalentHit back to the wire (AddTalent sends the hit it was given). */
+export function fromTalentHit(h: TalentHit): WireTalentHit {
+  return { profileId: h.profile_id, candidateId: h.candidate_id, score: h.score, summary: h.summary };
+}
+
+export function toInterview(w: WireInterview | undefined): Interview {
+  const i = w ?? {};
+  return {
+    id: s(i.id),
+    application_id: s(i.applicationId),
+    type: s(i.type),
+    duration_min: i.durationMin ?? 0,
+    panel: i.panel ?? [],
+    status: s(i.status),
+    slot_start: opt(i.slotStart),
+    slot_end: opt(i.slotEnd),
+    job_title: opt(i.jobTitle),
+    candidate_profile_id: opt(i.candidateProfileId),
+  };
+}
+
+export function toSlot(w: WireSlot | undefined): Slot {
+  return { start: s(w?.start), end: s(w?.end) };
+}
+
+export function toDashboard(w: WireDashboard | undefined): Dashboard {
+  const d = w ?? {};
+  return {
+    open_jobs: d.openJobs ?? 0,
+    active_applications: d.activeApplications ?? 0,
+    interviews_this_week: d.interviewsThisWeek ?? 0,
+    upcoming_interviews: (d.upcomingInterviews ?? []).map(toInterview),
+    needs_attention: d.needsAttention ?? [],
+  };
+}
+
+/** null when the person has not set availability yet. */
+export function toAvailability(w: WireAvailability | undefined): Availability | null {
+  if (!w) return null;
+  return {
+    profile_id: s(w.profileId),
+    timezone: s(w.timezone),
+    // weekday 0 (Sunday) is a zero value and arrives without the field.
+    rules: (w.rules ?? []).map((r) => ({ weekday: r.weekday ?? 0, start: s(r.start), end: s(r.end) })),
+    exceptions: (w.exceptions ?? []).map((e) => ({ date: s(e.date), blocked: e.blocked ?? false })),
+  };
+}

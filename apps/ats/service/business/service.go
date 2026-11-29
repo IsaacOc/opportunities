@@ -187,6 +187,15 @@ func (s *Service) UpdateJob(ctx context.Context, id string, in UpdateJobInput) (
 		default:
 			return nil, fmt.Errorf("%w: invalid status", models.ErrInvalid)
 		}
+		// A closed job takes no applications, so it must not stay on the
+		// public board: take the listing down before recording the close.
+		if j.Status == models.JobStatusClosed && j.Visibility == models.VisibilityPublished {
+			if err := s.Publisher.Unpublish(ctx, j); err != nil {
+				return nil, fmt.Errorf("ats: unpublish closed job: %w", err)
+			}
+			j.Visibility = models.VisibilityPrivate
+			fields = append(fields, "visibility")
+		}
 	}
 	if len(fields) == 0 {
 		return j, nil
@@ -197,6 +206,8 @@ func (s *Service) UpdateJob(ctx context.Context, id string, in UpdateJobInput) (
 	return j, nil
 }
 
+// CloseJob stops a job taking applications and, if it was published, takes
+// it off the public board.
 func (s *Service) CloseJob(ctx context.Context, id string) (*models.Job, error) {
 	st := models.JobStatusClosed
 	return s.UpdateJob(ctx, id, UpdateJobInput{Status: &st})

@@ -1,16 +1,39 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { BRAND } from "@design/brand";
 import { api } from "../api";
 import { logout } from "../auth";
 import { errorText } from "../format";
 import { PageHeader, useToast } from "../components/ui";
 
-const ZONES = ["Africa/Nairobi", "Africa/Kampala", "Africa/Dar_es_Salaam", "Africa/Kigali", "Africa/Lagos", "Africa/Accra", "Africa/Johannesburg", "Africa/Cairo", "UTC"];
+/** Zones listed first: where Hire's employers are. The full IANA list follows. */
+const COMMON = ["Africa/Nairobi", "Africa/Kampala", "Africa/Dar_es_Salaam", "Africa/Kigali", "Africa/Lagos", "Africa/Accra", "Africa/Johannesburg", "Africa/Cairo", "UTC"];
+
+/** Every IANA zone the browser knows (Intl.supportedValuesOf), common ones first. */
+export function timeZones(): string[] {
+  let all: string[] = [];
+  try {
+    all = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
+  } catch {
+    all = [];
+  }
+  const rest = all.filter((z) => !COMMON.includes(z));
+  return [...COMMON, ...rest];
+}
+
+/** "America/Argentina/Buenos_Aires" -> "Buenos Aires (America/Argentina)". */
+export function zoneLabel(z: string): string {
+  const i = z.lastIndexOf("/");
+  if (i < 0) return z;
+  const city = z.slice(i + 1).replace(/_/g, " ");
+  const region = z.slice(0, i);
+  return region === "Africa" ? city : `${city} (${region.replace(/_/g, " ")})`;
+}
 
 export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
+  const zones = useMemo(timeZones, []);
   const [tz, setTz] = useState(() => {
     const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    return ZONES.includes(local) ? local : "Africa/Nairobi";
+    return local && zones.includes(local) ? local : "Africa/Nairobi";
   });
   const [busy, setBusy] = useState(false);
   const toast = useToast();
@@ -44,9 +67,9 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
             Your time zone
           </label>
           <select id="tz" className="input-field" value={tz} onChange={(e) => setTz(e.target.value)}>
-            {ZONES.map((z) => (
+            {zones.map((z) => (
               <option key={z} value={z}>
-                {z.replace("Africa/", "").replace("_", " ")}
+                {zoneLabel(z)}
               </option>
             ))}
           </select>

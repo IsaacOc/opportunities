@@ -10,6 +10,10 @@ import { authRuntime } from "@/api/admin-client";
 import { useToast } from "@/components/ui/Toast";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { BRAND } from "@design/brand";
+import { Lockup } from "@/components/Lockup";
+
+/** "Admin": the app name without the parent brand. */
+const ADMIN_WORD = BRAND.adminName.replace(BRAND.parentName, "").trim();
 
 interface Breadcrumb {
   label: string;
@@ -125,7 +129,10 @@ export function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const sidebarRef = useRef<HTMLElement>(null);
 
-  useFocusTrap(sidebarRef, sidebarOpen, () => setSidebarOpen(false));
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  // The toggle sits outside the drawer; keep it in the Tab cycle so the
+  // drawer can be closed without a pointer.
+  useFocusTrap(sidebarRef, sidebarOpen, () => setSidebarOpen(false), [toggleRef]);
 
   const goSlug = useCallback(
     (e: FormEvent<HTMLFormElement>) => {
@@ -198,11 +205,11 @@ export function Layout() {
 
       {/* Phone top bar: brand + drawer toggle. Hidden from 768px up. */}
       <div className="sticky top-0 z-[90] flex h-14 items-center justify-between border-b border-muted bg-surface px-3 md:hidden">
-        <Link to="/" className="flex items-center gap-2 rounded-full font-bold text-main">
-          <img src={BRAND.markSvg} alt="" width={28} height={28} className="h-7 w-7" />
-          {BRAND.adminName}
+        <Link to="/" className="flex items-center rounded-full text-main" aria-label={`${BRAND.adminName} home`}>
+          <Lockup product={ADMIN_WORD} size="sm" />
         </Link>
         <button
+          ref={toggleRef}
           type="button"
           onClick={() => setSidebarOpen((o) => !o)}
           className="nav-toggle grid h-11 w-11 place-items-center rounded-full hover:bg-surface-muted"
@@ -229,9 +236,8 @@ export function Layout() {
         } ${sidebarOpen ? "" : "invisible md:visible"}`}
       >
         <div className="border-b border-muted px-4 py-4">
-          <Link to="/" className="flex items-center gap-2 rounded-full text-lg font-bold text-main">
-            <img src={BRAND.markSvg} alt="" width={28} height={28} className="h-7 w-7" />
-            {BRAND.adminName}
+          <Link to="/" className="flex items-center rounded-full text-main" aria-label={`${BRAND.adminName} home`}>
+            <Lockup product={ADMIN_WORD} size="sm" />
           </Link>
         </div>
 

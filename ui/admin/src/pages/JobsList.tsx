@@ -16,6 +16,7 @@ import {
   LoadingSkeleton,
   StatusBadge,
   useToast, ScrollTable } from "@/components/ui";
+import { safeExternalUrl } from "@/utils/safeUrl";
 
 const PAGE_SIZE = 25;
 
@@ -399,8 +400,8 @@ function JobDetailPanel({
                 Hide job
               </Button>
             )}
-            {job.apply_url && (
-              <a href={job.apply_url} target="_blank" rel="noreferrer">
+            {safeExternalUrl(job.apply_url) && (
+              <a href={safeExternalUrl(job.apply_url)} target="_blank" rel="noopener noreferrer">
                 <Button variant="outline">Open apply URL</Button>
               </a>
             )}

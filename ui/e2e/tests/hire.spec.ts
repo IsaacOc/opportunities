@@ -10,7 +10,7 @@ import { hireBackend } from '../support/hire';
 
 const SEED = {
   jobs: [
-    { id: 'job_1', title: 'Accounts Assistant', description: 'Keep the books.', location: 'Nairobi', status: 'open', visibility: 'public' },
+    { id: 'job_1', title: 'Accounts Assistant', description: 'Keep the books.', location: 'Nairobi', status: 'open', visibility: 'published', opportunity_id: 'opp_ats_job_1' },
   ],
   apps: [
     { id: 'app_1', job_id: 'job_1', profile_id: 'prof_amina_odhiambo', stage: 'screen', source: 'talent', status: 'active', summary: 'Five years in bookkeeping.' },

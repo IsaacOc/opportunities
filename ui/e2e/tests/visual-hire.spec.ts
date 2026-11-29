@@ -12,7 +12,7 @@ test.skip(!process.env.VISUAL, 'visual regression runs in the pinned image: make
 
 const SEED = {
   jobs: [
-    { id: 'job_1', title: 'Accounts Assistant', description: 'Keep the books for a growing dairy co-operative in Nakuru.', location: 'Nakuru', status: 'open', visibility: 'public' },
+    { id: 'job_1', title: 'Accounts Assistant', description: 'Keep the books for a growing dairy co-operative in Nakuru.', location: 'Nakuru', status: 'open', visibility: 'published', opportunity_id: 'opp_ats_job_1' },
     { id: 'job_2', title: 'Field Sales Officer', description: '', location: 'Kisumu', status: 'open', visibility: 'private' },
   ],
   apps: [

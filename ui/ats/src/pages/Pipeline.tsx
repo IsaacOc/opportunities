@@ -226,7 +226,7 @@ function JobPipeline({ job }: { job: Job }) {
                       Summarise CV
                     </button>
                     {open && (
-                      <button type="button" className="btn-ghost btn-sm text-danger-ink" onClick={() => setPending({ kind: "reject", app: a })}>
+                      <button type="button" className="btn-ghost btn-sm text-danger-ink" disabled={busy === a.id} onClick={() => setPending({ kind: "reject", app: a })}>
                         Reject
                       </button>
                     )}

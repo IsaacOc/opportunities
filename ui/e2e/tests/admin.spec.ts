@@ -51,6 +51,40 @@ test('phone: the sidebar is a drawer that opens, traps focus and closes', async 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
+test('phone: Tab cycles through the drawer and its close button; Escape closes', async ({ page, viewport }) => {
+  test.skip((viewport?.width ?? 0) >= 768, 'phone only');
+  await signInAdmin(page);
+  const drawer = page.locator('#sidebar');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(drawer).toBeVisible();
+  const close = page.getByRole('button', { name: 'Close menu' });
+  // Focus starts in the drawer; Shift+Tab from its first control reaches the toggle.
+  await expect(drawer.locator(':focus')).toHaveCount(1);
+  await page.keyboard.press('Shift+Tab');
+  await expect(close).toBeFocused();
+  // Shift+Tab again wraps to the drawer's last control, never the page behind.
+  await page.keyboard.press('Shift+Tab');
+  await expect(drawer.locator(':focus')).toHaveCount(1);
+  // Forward all the way round comes back to the toggle, and Enter closes.
+  for (let i = 0; i < 40; i++) {
+    if (await close.evaluate((el) => el === document.activeElement)) break;
+    await page.keyboard.press('Tab');
+    const inCycle = await page.evaluate(
+      () => !!document.activeElement?.closest('#sidebar') || document.activeElement?.getAttribute('aria-controls') === 'sidebar'
+    );
+    expect(inCycle).toBe(true);
+  }
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(drawer).toBeHidden();
+
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Menu' })).toBeFocused();
+});
+
 test('desktop: sidebar always shown, current section marked', async ({ page, viewport }) => {
   test.skip((viewport?.width ?? 0) < 768, 'desktop only');
   await signInAdmin(page);

@@ -137,6 +137,59 @@ func (s *BusinessSuite) TestPublishProjection() {
 	require.Equal(t, "unpublished", proj.Status)
 }
 
+func (s *BusinessSuite) TestCloseJobUnpublishes() {
+	t := s.T()
+	ctx, deps := s.CreateService(t)
+	rec := ClaimsContext(ctx, "t1", "p1", "rec-1")
+
+	cases := []struct {
+		name    string
+		publish bool
+		close   func(id string) (*models.Job, error)
+	}{
+		{"close published job", true, func(id string) (*models.Job, error) { return deps.Svc.CloseJob(rec, id) }},
+		{"status update to closed", true, func(id string) (*models.Job, error) {
+			st := models.JobStatusClosed
+			return deps.Svc.UpdateJob(rec, id, business.UpdateJobInput{Status: &st})
+		}},
+		{"close private job", false, func(id string) (*models.Job, error) { return deps.Svc.CloseJob(rec, id) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			j, err := deps.Svc.CreateJob(rec, business.CreateJobInput{Title: tc.name, Description: "Role"})
+			require.NoError(t, err)
+			if tc.publish {
+				j, err = deps.Svc.PublishJob(rec, j.ID)
+				require.NoError(t, err)
+			}
+
+			closed, err := tc.close(j.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.JobStatusClosed, closed.Status)
+			require.Equal(t, models.VisibilityPrivate, closed.Visibility)
+
+			// Persisted, not just returned.
+			stored, err := deps.Svc.GetJob(rec, j.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.JobStatusClosed, stored.Status)
+			require.Equal(t, models.VisibilityPrivate, stored.Visibility)
+
+			proj, err := deps.Projections.GetByJob(rec, j.TenantID, j.PartitionID, j.ID)
+			require.NoError(t, err)
+			if tc.publish {
+				require.NotNil(t, proj)
+				require.Equal(t, "unpublished", proj.Status)
+			} else {
+				require.Nil(t, proj)
+			}
+
+			// A closed job cannot be put back on the board.
+			_, err = deps.Svc.PublishJob(rec, j.ID)
+			require.ErrorIs(t, err, models.ErrInvalid)
+		})
+	}
+}
+
 func (s *BusinessSuite) TestEmptyTalentDefault() {
 	t := s.T()
 	ctx, deps := s.CreateService(t)

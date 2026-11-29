@@ -4,6 +4,23 @@
  */
 
 import { authFetchJson } from "./auth";
+import {
+  fromTalentHit,
+  toApplication,
+  toAvailability,
+  toDashboard,
+  toInterview,
+  toJob,
+  toSlot,
+  toTalentHit,
+  type WireApplication,
+  type WireAvailability,
+  type WireDashboard,
+  type WireInterview,
+  type WireJob,
+  type WireSlot,
+  type WireTalentHit,
+} from "./wire";
 
 const SERVICE = "/ats.v1.AtsService";
 
@@ -71,6 +88,83 @@ function newIdempotencyKey(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/** Connect error codes (https://connectrpc.com/docs/protocol#error-codes). */
+export type RpcCode =
+  | "canceled"
+  | "unknown"
+  | "invalid_argument"
+  | "deadline_exceeded"
+  | "not_found"
+  | "already_exists"
+  | "permission_denied"
+  | "resource_exhausted"
+  | "failed_precondition"
+  | "aborted"
+  | "out_of_range"
+  | "unimplemented"
+  | "internal"
+  | "unavailable"
+  | "data_loss"
+  | "unauthenticated";
+
+/** A failed call, with the Connect code and the server's message. */
+export class RpcError extends Error {
+  constructor(
+    readonly code: RpcCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "RpcError";
+  }
+}
+
+const STATUS_CODE: Record<number, RpcCode> = {
+  400: "invalid_argument",
+  401: "unauthenticated",
+  403: "permission_denied",
+  404: "not_found",
+  408: "deadline_exceeded",
+  409: "already_exists",
+  412: "failed_precondition",
+  429: "resource_exhausted",
+  501: "unimplemented",
+  503: "unavailable",
+  504: "deadline_exceeded",
+};
+
+/**
+ * Normalise whatever a call threw into an RpcError. Both transports report a
+ * non-2xx answer as "API <status>: <body>" (the auth runtime's AuthError and
+ * authFetchJson in dev mode); the body is Connect's {code, message}.
+ */
+export function toRpcError(e: unknown): RpcError {
+  if (e instanceof RpcError) return e;
+  const err = e as { name?: string; code?: string; message?: string } | undefined;
+  const msg = String(err?.message ?? e ?? "");
+  const m = msg.match(/^API (\d{3}): ?([\s\S]*)$/);
+  if (m) {
+    const status = Number(m[1]);
+    try {
+      const body = JSON.parse(m[2] ?? "") as { code?: string; message?: string };
+      if (body.code) return new RpcError(body.code as RpcCode, body.message ?? "");
+    } catch {
+      /* not JSON (truncated or a proxy page): fall back to the status */
+    }
+    return new RpcError(STATUS_CODE[status] ?? (status >= 500 ? "internal" : "unknown"), "");
+  }
+  // No answer at all: offline, DNS, CORS, timeouts.
+  if (
+    err?.name === "TypeError" ||
+    ["NETWORK_ERROR", "NETWORK_TIMEOUT", "OFFLINE"].includes(String(err?.code))
+  ) {
+    return new RpcError("unavailable", msg);
+  }
+  if (["TOKEN_EXPIRED", "TOKEN_REFRESH_FAILED", "LOGGED_OUT_ELSEWHERE"].includes(String(err?.code))) {
+    return new RpcError("unauthenticated", msg);
+  }
+  return new RpcError("unknown", msg);
+}
+
 async function rpc<TReq extends object, TRes>(
   method: string,
   body: TReq,
@@ -83,145 +177,158 @@ async function rpc<TReq extends object, TRes>(
   if (opts?.idempotencyKey) {
     headers["Idempotency-Key"] = opts.idempotencyKey;
   }
-  return authFetchJson<TRes>(`${SERVICE}/${method}`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body ?? {}),
-  });
+  try {
+    return await authFetchJson<TRes>(`${SERVICE}/${method}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body ?? {}),
+    });
+  } catch (e) {
+    throw toRpcError(e);
+  }
 }
 
+// Requests are sent with proto field names (protojson accepts them);
+// responses arrive in lowerCamelCase and go through the wire.ts mappers.
 export const api = {
   dashboard: async () => {
-    const r = await rpc<Record<string, never>, { dashboard: Dashboard }>("GetDashboard", {});
-    return r.dashboard;
+    const r = await rpc<Record<string, never>, { dashboard?: WireDashboard }>("GetDashboard", {});
+    return toDashboard(r.dashboard);
   },
   listJobs: async (status = "") => {
-    const r = await rpc<{ status: string }, { jobs: Job[] }>("ListJobs", { status });
-    return { jobs: r.jobs || [] };
+    const r = await rpc<{ status: string }, { jobs?: WireJob[] }>("ListJobs", { status });
+    return { jobs: (r.jobs ?? []).map(toJob) };
   },
   createJob: async (title: string, description: string, location: string) => {
-    const r = await rpc<object, { job: Job }>(
+    const r = await rpc<object, { job?: WireJob }>(
       "CreateJob",
       { title, description, location, status: "open" },
       { idempotencyKey: newIdempotencyKey("create_job") },
     );
-    return r.job;
+    return toJob(r.job);
   },
   publishJob: async (id: string) => {
-    const r = await rpc<{ id: string }, { job: Job }>(
+    const r = await rpc<{ id: string }, { job?: WireJob }>(
       "PublishJob",
       { id },
       { idempotencyKey: newIdempotencyKey("publish") },
     );
-    return r.job;
+    return toJob(r.job);
   },
   unpublishJob: async (id: string) => {
-    const r = await rpc<{ id: string }, { job: Job }>(
+    const r = await rpc<{ id: string }, { job?: WireJob }>(
       "UnpublishJob",
       { id },
       { idempotencyKey: newIdempotencyKey("unpublish") },
     );
-    return r.job;
+    return toJob(r.job);
   },
   closeJob: async (id: string) => {
-    const r = await rpc<{ id: string }, { job: Job }>("CloseJob", { id });
-    return r.job;
+    const r = await rpc<{ id: string }, { job?: WireJob }>("CloseJob", { id });
+    return toJob(r.job);
   },
   listApplications: async (jobId: string) => {
-    const r = await rpc<{ job_id: string }, { applications: Application[] }>("ListApplications", {
+    const r = await rpc<{ job_id: string }, { applications?: WireApplication[] }>("ListApplications", {
       job_id: jobId,
     });
-    return { applications: r.applications || [] };
+    return { applications: (r.applications ?? []).map(toApplication) };
   },
   createApplication: async (jobId: string, profileId: string, summary?: string) => {
-    const r = await rpc<object, { application: Application }>(
+    const r = await rpc<object, { application?: WireApplication }>(
       "CreateApplication",
       { job_id: jobId, profile_id: profileId, summary },
       { idempotencyKey: newIdempotencyKey("create_app") },
     );
-    return r.application;
+    return toApplication(r.application);
   },
   listTalent: async (jobId: string) => {
-    const r = await rpc<{ job_id: string; limit: number }, { talent: TalentHit[] }>("ListTalent", {
+    const r = await rpc<{ job_id: string; limit: number }, { talent?: WireTalentHit[] }>("ListTalent", {
       job_id: jobId,
       limit: 20,
     });
-    return { talent: r.talent || [] };
+    return { talent: (r.talent ?? []).map(toTalentHit) };
   },
   addTalent: async (jobId: string, hit: TalentHit) => {
-    const r = await rpc<object, { application: Application }>(
+    const r = await rpc<object, { application?: WireApplication }>(
       "AddTalent",
-      { job_id: jobId, hit },
+      { job_id: jobId, hit: fromTalentHit(hit) },
       { idempotencyKey: newIdempotencyKey("add_talent") },
     );
-    return r.application;
+    return toApplication(r.application);
   },
   advance: async (appId: string, toStage: string) => {
-    const r = await rpc<object, { application: Application }>(
+    const r = await rpc<object, { application?: WireApplication }>(
       "AdvanceApplication",
       { id: appId, to_stage: toStage },
       { idempotencyKey: newIdempotencyKey("advance") },
     );
-    return r.application;
+    return toApplication(r.application);
   },
   hire: async (appId: string) => {
-    return rpc<{ id: string }, { application: Application }>(
+    const r = await rpc<{ id: string }, { application?: WireApplication }>(
       "HireApplication",
       { id: appId },
       { idempotencyKey: newIdempotencyKey("hire") },
     );
+    return { application: toApplication(r.application) };
   },
   screenSummary: async (appId: string) => {
-    return rpc<{ application_id: string }, { summary: string }>("ScreenSummary", {
+    const r = await rpc<{ application_id: string }, { summary?: string }>("ScreenSummary", {
       application_id: appId,
     });
+    return { summary: r.summary ?? "" };
   },
   proposeInterview: async (appId: string, durationMin = 30) => {
-    const r = await rpc<object, { interview: Interview }>(
+    const r = await rpc<object, { interview?: WireInterview }>(
       "ProposeInterview",
       { application_id: appId, duration_min: durationMin, type: "screen" },
       { idempotencyKey: newIdempotencyKey("propose_iv") },
     );
-    return r.interview;
+    return toInterview(r.interview);
   },
   listInterviews: async (applicationId: string) => {
-    const r = await rpc<{ application_id: string }, { interviews: Interview[] }>("ListInterviews", {
+    const r = await rpc<{ application_id: string }, { interviews?: WireInterview[] }>("ListInterviews", {
       application_id: applicationId,
     });
-    return { interviews: r.interviews || [] };
+    return { interviews: (r.interviews ?? []).map(toInterview) };
   },
   listSlots: async (interviewId: string) => {
-    const r = await rpc<{ interview_id: string }, { slots: Slot[] }>("ListInterviewSlots", {
+    const r = await rpc<{ interview_id: string }, { slots?: WireSlot[] }>("ListInterviewSlots", {
       interview_id: interviewId,
     });
-    return { slots: r.slots || [] };
+    return { slots: (r.slots ?? []).map(toSlot) };
   },
   bookInterview: async (interviewId: string, start: string, end: string) => {
-    const r = await rpc<object, { interview: Interview }>(
+    const r = await rpc<object, { interview?: WireInterview }>(
       "BookInterview",
       { interview_id: interviewId, start, end },
       { idempotencyKey: newIdempotencyKey("book") },
     );
-    return r.interview;
+    return toInterview(r.interview);
   },
   listMyApplications: async () => {
-    const r = await rpc<Record<string, never>, { applications: Application[] }>(
+    const r = await rpc<Record<string, never>, { applications?: WireApplication[] }>(
       "ListMyApplications",
       {},
     );
-    return { applications: r.applications || [] };
+    return { applications: (r.applications ?? []).map(toApplication) };
   },
-  getAvailability: () =>
-    rpc<Record<string, never>, Availability | { availability: null }>("GetMyAvailability", {}),
-  setAvailability: (body: { timezone: string; rules: Availability["rules"] }) =>
-    rpc<object, { availability: Availability }>("SetMyAvailability", body, {
+  /** null until the person has saved their availability. */
+  getAvailability: async () => {
+    const r = await rpc<Record<string, never>, { availability?: WireAvailability }>("GetMyAvailability", {});
+    return toAvailability(r.availability);
+  },
+  setAvailability: async (body: { timezone: string; rules: Availability["rules"] }) => {
+    const r = await rpc<object, { availability?: WireAvailability }>("SetMyAvailability", body, {
       idempotencyKey: newIdempotencyKey("avail"),
-    }).then((r) => r.availability),
+    });
+    return toAvailability(r.availability);
+  },
   getICS: async (interviewId: string) => {
-    const r = await rpc<{ interview_id: string }, { ics: string }>("GetInterviewICS", {
+    const r = await rpc<{ interview_id: string }, { ics?: string }>("GetInterviewICS", {
       interview_id: interviewId,
     });
-    return r.ics;
+    return r.ics ?? "";
   },
 };
 

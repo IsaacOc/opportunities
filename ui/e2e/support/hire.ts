@@ -1,12 +1,32 @@
 import type { Page, Route } from '@playwright/test';
 import { API } from './mock';
 
-type Job = { id: string; title: string; description: string; location: string; status: string; visibility: string };
+type Job = { id: string; title: string; description: string; location: string; status: string; visibility: string; opportunity_id?: string };
 type App = { id: string; job_id: string; profile_id: string; stage: string; source: string; status: string; summary?: string };
 
 /**
+ * protojson as the real server writes it: lowerCamelCase keys, zero values
+ * ("", 0, false, []) left out. fixtures/hire-recorded.json holds real
+ * responses; unit/hire-wire.test.ts checks this mock against them.
+ */
+export function toWire(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(toWire);
+  if (v && typeof v === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v)) {
+      if (val === undefined || val === null || val === '' || val === 0 || val === false) continue;
+      if (Array.isArray(val) && val.length === 0) continue;
+      out[k.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())] = toWire(val);
+    }
+    return out;
+  }
+  return v;
+}
+
+/**
  * Stateful in-memory ATS (ats.v1.AtsService over Connect JSON) for the
- * Hire e2e tests. Mutations persist for the page's lifetime, so a test can
+ * Hire e2e tests. State is kept with proto field names; every response goes
+ * out through toWire. Mutations persist for the page's lifetime, so a test can
  * post a job and then find it in the list. `calls` records every method.
  */
 export function hireBackend(
@@ -48,9 +68,13 @@ export function hireBackend(
       jobs.unshift(job);
       return { job };
     },
-    PublishJob: (b) => ({ job: Object.assign(jobs.find((j) => j.id === b.id)!, { visibility: 'public' }) }),
+    PublishJob: (b) => {
+      const j = jobs.find((x) => x.id === b.id)!;
+      return { job: Object.assign(j, { visibility: 'published', opportunity_id: `opp_ats_${j.id}`, status: j.status === 'draft' ? 'open' : j.status }) };
+    },
     UnpublishJob: (b) => ({ job: Object.assign(jobs.find((j) => j.id === b.id)!, { visibility: 'private' }) }),
-    CloseJob: (b) => ({ job: Object.assign(jobs.find((j) => j.id === b.id)!, { status: 'closed' }) }),
+    // Closing also takes the job off the board (apps/ats CloseJob).
+    CloseJob: (b) => ({ job: Object.assign(jobs.find((j) => j.id === b.id)!, { status: 'closed', visibility: 'private' }) }),
     ListApplications: (b) => ({ applications: apps.filter((a) => a.job_id === b.job_id) }),
     ListTalent: () => ({ talent: [] }),
     AdvanceApplication: (b) => {
@@ -73,12 +97,19 @@ export function hireBackend(
       const body = (req.postDataJSON() ?? {}) as Record<string, unknown>;
       calls.push({ method, body });
       const h = handlers[method];
-      if (!h) return r.fulfill({ status: 404, headers: cors(), json: { code: 'unimplemented' } });
-      return r.fulfill({ status: 200, headers: cors(), json: h(body) });
+      if (!h) return r.fulfill({ status: 501, headers: cors(), json: { code: 'unimplemented', message: `${method} is not mocked` } });
+      return r.fulfill({ status: 200, headers: cors(), json: toWire(h(body)) });
     });
   }
 
-  return { install, jobs, apps, calls };
+  /** One call as the browser would see it (for unit/hire-wire.test.ts). */
+  function respond(method: string, body: Record<string, unknown>): unknown {
+    const h = handlers[method];
+    if (!h) throw new Error(`${method} is not mocked`);
+    return toWire(h(body));
+  }
+
+  return { install, respond, jobs, apps, calls };
 }
 
 function cors() {
