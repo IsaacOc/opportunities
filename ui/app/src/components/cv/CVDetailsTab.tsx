@@ -51,6 +51,11 @@ export function CVDetailsTab() {
   } | null>(null);
   const [lastFilled, setLastFilled] = useState<string[]>([]);
   const [dirty, setDirty] = useState(false);
+  // The poll callback outlives renders: read the latest dirty flag from a ref.
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  /** A finished read held back because the user has unsaved edits. */
+  const [pendingFill, setPendingFill] = useState<MeCVDocument | null>(null);
   const [buyingReport, setBuyingReport] = useState(false);
 
   const load = useCallback(async () => {
@@ -112,7 +117,12 @@ export function CVDetailsTab() {
       if (pollRef.current !== state) return;
       const meCv = await fetchMeCV();
       if (pollRef.current !== state) return;
-      const outcome = meCv ? structureOutcome(meCv) : 'processing';
+      // Mid-poll, a response without structure_status (or no response) is
+      // a transient gap, not a failure: keep waiting.
+      const outcome =
+        meCv && (meCv.structure_status || meCv.fully_processed)
+          ? structureOutcome(meCv)
+          : 'processing';
       if (outcome === 'processing') {
         if (Date.now() - state.started > POLL_LIMIT_MS) {
           setReading('slow');
@@ -129,27 +139,37 @@ export function CVDetailsTab() {
         return;
       }
       setReading('idle');
-      const filled = meCv?.filled_fields ?? [];
-      setLastFilled(filled);
-      if (meCv?.profile_fields) {
-        const hydrated = hydrateStructuredCV(meCv.profile_fields, {
-          name: meCv.profile_fields.name,
-        });
-        hydrated.source = 'upload';
-        hydrated.updated_at = new Date().toISOString();
-        setDoc(hydrated);
-        setDirty(false);
-      } else {
-        await load();
+      if (dirtyRef.current && meCv) {
+        // Never overwrite unsaved edits: offer the filled fields instead.
+        setPendingFill(meCv);
+        toast('Your CV is read. Your unsaved edits are kept.', 'info');
+        return;
       }
-      toast(
-        filled.length > 0
-          ? `Your CV is read. We filled ${filled.length} empty field${filled.length === 1 ? '' : 's'}.`
-          : 'Your CV is read. Your profile already had these details.',
-        'success'
-      );
+      if (meCv) await applyFilled(meCv);
     };
     state.timer = setTimeout(() => void tick(), pollDelay(0));
+  }
+
+  /** Show what a finished read filled in, replacing the editor's contents. */
+  async function applyFilled(meCv: MeCVDocument) {
+    setPendingFill(null);
+    const filled = meCv.filled_fields ?? [];
+    setLastFilled(filled);
+    if (meCv.profile_fields) {
+      const hydrated = hydrateStructuredCV(meCv.profile_fields, { name: meCv.profile_fields.name });
+      hydrated.source = 'upload';
+      hydrated.updated_at = new Date().toISOString();
+      setDoc(hydrated);
+      setDirty(false);
+    } else {
+      await load();
+    }
+    toast(
+      filled.length > 0
+        ? `Your CV is read. We filled ${filled.length} empty field${filled.length === 1 ? '' : 's'}.`
+        : 'Your CV is read. Your profile already had these details.',
+      'success'
+    );
   }
 
   async function onUpload(file: File) {
@@ -322,6 +342,27 @@ export function CVDetailsTab() {
             )}
           </p>
         )}
+        {pendingFill && (
+          <div
+            className="callout mt-3 flex flex-col gap-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+            role="status"
+            data-testid="cv-pending-fill"
+          >
+            <p>
+              Your CV is read. You have unsaved edits below, so we have not changed anything. Save
+              them first, or load the fields from your CV now.
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="shrink-0"
+              onClick={() => void applyFilled(pendingFill)}
+            >
+              Load the filled fields
+            </Button>
+          </div>
+        )}
         {reading === 'processing' && (
           <p
             className="callout mt-3 flex items-center gap-2 text-sm"
@@ -461,6 +502,7 @@ export function CVDetailsTab() {
 
       <Panel title="About">
         <textarea
+          aria-label="About you"
           value={doc.summary}
           onChange={(e) => patch({ ...doc, summary: e.target.value })}
           rows={10}

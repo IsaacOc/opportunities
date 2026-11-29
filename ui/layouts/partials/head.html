@@ -141,5 +141,12 @@
   {{ with (index hugo.Data "app_manifest") }}
     {{ with (index . "main.css") }}<link rel="stylesheet" href="/{{ . }}">{{ end }}
     {{ with (index . "main.js") }}<script type="module" src="/{{ . }}"></script>{{ end }}
+    {{/* Preload the island this page will mount, so its code downloads with
+         main.js instead of after it (one round trip less before content). */}}
+    {{ $island := "" }}
+    {{ if in (slice "job" "scholarship" "tender" "deal" "funding-detail") $.Type }}{{ $island = "island:OpportunityDetail" }}{{ end }}
+    {{ if in (slice "jobs" "search" "categories" "locale" "scholarships" "tenders" "deals" "funding") $.Type }}{{ $island = "island:ListingBrowser" }}{{ end }}
+    {{ with $island }}{{ range (index hugo.Data.app_manifest .) }}<link rel="modulepreload" href="/{{ . }}">
+    {{ end }}{{ end }}
   {{ end }}
 {{ end }}

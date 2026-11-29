@@ -152,18 +152,7 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		attrs := j.Attributes
-		if attrs != nil {
-			// Copy so we never mutate the cached map; strip paywalled keys.
-			cp := make(map[string]any, len(attrs))
-			for k, v := range attrs {
-				if k == "how_to_apply" {
-					continue
-				}
-				cp[k] = v
-			}
-			attrs = cp
-		}
+		attrs := publicAttributes(j.Attributes)
 		// Ensure description is sanitized HTML for consistent client rendering
 		// (new rows stored as HTML; legacy markdown/plain converted at read).
 		descHTML := publish.DescriptionHTML(j.Description)
@@ -181,6 +170,46 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 			"attributes": attrs,
 		})
 	}
+}
+
+// privateAttributeKeys are attributes the public detail response never
+// carries. description and title are stored copies that duplicate the
+// top-level fields (the description copy is the value written beside the
+// column, so it is as public as the column, no more); content_hash is
+// internal dedupe state.
+//
+// The top-level description (the opportunities.description column) is NOT
+// gated on peel state. For a peeled row it holds only the public part: the
+// instructions live in how_to_apply, and text from a later source edit waits
+// in description_raw, which the api never selects. For a row not yet peeled
+// it holds what HOW_TO_APPLY_UNPEELED_MODE publishes: a placeholder (hold,
+// the default), an opening that can still contain instructions (excerpt) or
+// the raw text (publish, deliberately public until the backlog drains).
+var privateAttributeKeys = map[string]struct{}{
+	"description":  {},
+	"title":        {},
+	"content_hash": {},
+}
+
+// privateAttributePrefix covers how_to_apply (the paywalled application
+// body) and the how_to_apply_peel* bookkeeping (marker, lease, failure
+// counters) the worker keeps beside it.
+const privateAttributePrefix = "how_to_apply"
+
+// publicAttributes returns a copy of attrs without the private keys. It
+// copies so the caller's map is never mutated.
+func publicAttributes(attrs map[string]any) map[string]any {
+	if attrs == nil {
+		return nil
+	}
+	out := make(map[string]any, len(attrs))
+	for k, v := range attrs {
+		if _, private := privateAttributeKeys[k]; private || strings.HasPrefix(k, privateAttributePrefix) {
+			continue
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // servePublicly answers for a listing the public may not see and reports

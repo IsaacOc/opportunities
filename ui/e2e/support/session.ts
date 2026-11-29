@@ -34,7 +34,7 @@ export interface CandidateState {
    * PR 260 async sectioning: PUT /me/cv answers "processing" and GET /me/cv
    * stays processing for `polls` reads, then reports `outcome`.
    */
-  cvAsync?: { polls: number; outcome: 'done' | 'failed' };
+  cvAsync?: { polls: number; outcome: 'done' | 'failed'; gap?: boolean };
   /** Make the next PUT /me/cv fail with this status and problem body. */
   cvUploadError?: { status: number; body: Record<string, unknown> };
 }
@@ -169,6 +169,8 @@ async function candidateApi(route: Route, s: CandidateState) {
     if (!s.cvAsync) return json(200, base);
     if (s.cvAsync.polls > 0) {
       s.cvAsync.polls--;
+      // A transient answer without structure_status mid-poll (e.g. an older replica).
+      if (s.cvAsync.gap) return json(200, base);
       return json(200, { ...base, structure_status: 'processing', fully_processed: false, filled_fields: [] });
     }
     if (s.cvAsync.outcome === 'failed') {
@@ -179,7 +181,7 @@ async function candidateApi(route: Route, s: CandidateState) {
       structure_status: 'done',
       fully_processed: true,
       filled_fields: ['about', 'skills'],
-      profile_fields: { name: 'Amina Wanjiru', about: 'Nurse with eight years on surgical wards.', skills: ['Triage', 'Wound care'] },
+      profile_fields: { name: 'Amina Wanjiru', bio: 'Nurse with eight years on surgical wards.', skills: ['Triage', 'Wound care'] },
     });
   }
   if (path === '/me/cv') {

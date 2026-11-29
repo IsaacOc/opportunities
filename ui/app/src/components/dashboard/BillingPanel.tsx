@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { planById, type PlanId } from '@/utils/plans';
+import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 import { Button } from '@/components/ui/Button';
 import { Panel } from './Panel';
 import { InvoiceHistory } from './InvoiceHistory';
@@ -36,6 +36,8 @@ export function BillingPanel({
   now?: number;
 }) {
   const info = planById(plan);
+  // Only offer a plan change when another plan is actually on offer.
+  const canChangePlan = OFFERED_PLANS.some((p) => p.id !== plan);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
 
@@ -114,14 +116,16 @@ export function BillingPanel({
               {starting ? 'Opening checkout…' : t('dash.buyNextMonth')}
             </Button>
           )}
-          <Button
-            variant={canRenew ? 'secondary' : 'primary'}
-            size="sm"
-            type="button"
-            onClick={onOpenPlanChange}
-          >
-            {t('dash.changePlan')}
-          </Button>
+          {canChangePlan && (
+            <Button
+              variant={canRenew ? 'secondary' : 'primary'}
+              size="sm"
+              type="button"
+              onClick={onOpenPlanChange}
+            >
+              {t('dash.changePlan')}
+            </Button>
+          )}
           {!cancelAtPeriodEnd && (
             <Button variant="ghost" size="sm" type="button" onClick={onOpenCancel}>
               {t('cancel.title')}

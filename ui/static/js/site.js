@@ -57,6 +57,7 @@
     var dark = !root.classList.contains('dark');
     root.classList.toggle('dark', dark);
     try { localStorage.setItem('stawi-theme', dark ? 'dark' : 'light'); } catch (e) {}
+    window.dispatchEvent(new Event('stawi-theme-change'));
     sync();
   });
   sync();

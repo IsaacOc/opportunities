@@ -24,6 +24,23 @@ test('upload, then "Reading your CV…" while it is processed, then the filled f
   await expect(page.getByText('Triage')).toBeVisible();
 });
 
+test('edits made while the CV is read are never overwritten', async ({ page }) => {
+  const state = candidateState({ subscription: 'active', plan: 'starter', cvAsync: { polls: 3, outcome: 'done', gap: true } });
+  await signIn(page, state, '/dashboard/#cv');
+  await page.locator('#cv-upload input[type=file]').setInputFiles(cvFile);
+  await expect(page.getByTestId('cv-reading')).toContainText('Reading your CV');
+  const about = page.getByLabel('About you');
+  await about.fill('My own words, not saved yet.');
+  // Done: the edit stays and the filled fields wait for an explicit choice.
+  // (The gap answers without structure_status in between did not count as a failure.)
+  const pending = page.getByTestId('cv-pending-fill');
+  await expect(pending).toBeVisible();
+  await expect(about).toHaveValue('My own words, not saved yet.');
+  await expect(page.getByTestId('cv-reading')).toHaveCount(0);
+  await pending.getByRole('button', { name: 'Load the filled fields' }).click();
+  await expect(about).toHaveValue('Nurse with eight years on surgical wards.');
+});
+
 test('sectioning that fails says so calmly; the file is kept', async ({ page }) => {
   const state = candidateState({ subscription: 'active', plan: 'starter', cvAsync: { polls: 1, outcome: 'failed' } });
   await signIn(page, state, '/dashboard/#cv');

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/providers/AuthProvider';
 import { fetchMeCV, submitOnboarding } from '@/api/profile';
-import { OFFERED_PLANS, offeredPlan, planById, type PlanId } from '@/utils/plans';
+import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { useI18n } from '@/i18n/I18nProvider';
 import {
@@ -172,8 +172,10 @@ export default function Onboarding() {
 
       setFields(f);
       setMessages(msgs);
-      if (draft.fields.plan === 'starter' || draft.fields.plan === 'managed') {
-        setPlan(offeredPlan(draft.fields.plan));
+      // Restore only a plan that is still offered; an old draft with Managed lands on Starter.
+      const draftPlan = draft.fields.plan;
+      if (OFFERED_PLANS.some((p) => p.id === draftPlan)) {
+        setPlan(draftPlan as PlanId);
       }
       setDraftLoaded(true);
     })();

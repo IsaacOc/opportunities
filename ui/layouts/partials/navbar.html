@@ -18,9 +18,10 @@
   (dict "href" "/dashboard/#saved" "label" "Saved")
 -}}
 <header class="site-header sticky top-0 z-40 px-2 pt-2 sm:px-3 sm:pt-3" id="site-header">
-  <div class="mx-auto flex min-h-[60px] max-w-container items-center justify-between gap-3 rounded-full bg-nav-bg/95 py-2 pl-4 pr-2 shadow-nav backdrop-blur-xl sm:pl-5">
-    <a href="/" class="flex shrink-0 items-center rounded-full px-1 py-1" aria-label="{{ $brand.name }} home">
-      {{ partial "brand-lockup.html" (dict "size" "md") }}
+  {{/* Fits from 320 px: below 360 px the lockup is smaller and search moves into the menu. */}}
+  <div class="mx-auto flex min-h-[60px] max-w-container items-center justify-between gap-2 rounded-full bg-nav-bg/95 py-2 pl-3 pr-1.5 shadow-nav backdrop-blur-xl sm:gap-3 sm:pl-5 sm:pr-2">
+    <a href="/" class="flex shrink-0 items-center rounded-full py-1 sm:px-1" aria-label="{{ $brand.name }} home">
+      {{ partial "brand-lockup.html" (dict "size" "nav") }}
     </a>
     <nav aria-label="Main" class="hidden lg:block">
       <ul class="flex items-center gap-0.5">
@@ -32,12 +33,12 @@
         {{- end }}
       </ul>
     </nav>
-    <div class="flex items-center gap-1.5">
-      <a href="/search/" class="nav-icon" aria-label="Search jobs">
+    <div class="flex min-w-0 items-center gap-1 sm:gap-1.5">
+      <a href="/search/" class="nav-icon max-[359px]:hidden" aria-label="Search jobs">
         <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       </a>
-      {{/* @stawi/profile renders Sign in / the avatar here. Reserve its size. */}}
-      <div id="mount-account" class="flex min-h-[40px] min-w-[88px] items-center justify-end"></div>
+      {{/* @stawi/profile renders Sign in / the avatar here. Height reserved; the width follows the control. */}}
+      <div id="mount-account" class="flex min-h-[40px] items-center justify-end"></div>
       <button type="button" class="nav-icon lg:hidden" data-menu-toggle aria-expanded="false" aria-controls="mobile-nav" aria-label="Menu">
         <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path data-icon-open d="M4 7h16M4 12h16M4 17h16"/><path data-icon-close d="M6 6l12 12M18 6 6 18" hidden/></svg>
       </button>
@@ -54,6 +55,7 @@
         {{- range $public }}
         <li><a href="{{ .href }}"{{ if hasPrefix $path .href }} aria-current="page"{{ end }} class="mobile-nav-link">{{ .label }}</a></li>
         {{- end }}
+        <li><a href="/search/" class="mobile-nav-link">Search jobs</a></li>
         <li><a href="/faq/" class="mobile-nav-link">Help and FAQ</a></li>
       </ul>
       <div class="mt-2 border-t border-muted p-2" data-auth="out">

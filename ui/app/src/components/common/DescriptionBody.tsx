@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { mountSanitisedHTML } from '@/utils/html';
+import { mountSanitisedHTML, promoteSectionHeadings } from '@/utils/html';
 
 /**
  * Renders an opportunity description stored as sanitized HTML.
@@ -20,6 +20,7 @@ export default function DescriptionBody({ html, ariaLabel }: { html?: string; ar
     // Prefer HTML path when the body looks like markup; else text.
     if (body.includes('<')) {
       mountSanitisedHTML(el, body);
+      promoteSectionHeadings(el);
     } else {
       el.textContent = body;
     }

@@ -21,7 +21,13 @@ export function passDate(accessUntil: string | undefined | null): string {
   const d = new Date(accessUntil);
   return Number.isNaN(d.getTime())
     ? ''
-    : d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+    : // Passes end on a UTC date: show that date wherever the reader is.
+      d.toLocaleDateString(undefined, {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+        timeZone: 'UTC',
+      });
 }
 
 /** The plan in a renew link (/dashboard/?renew=<plan>#billing), or null. */

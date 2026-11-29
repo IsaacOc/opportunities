@@ -40,11 +40,13 @@ export const JOBS = [
   job({
     slug: 'enterprise-project-manager-at-canonical-2deb8f55',
     title: 'Enterprise Project Manager',
+    category: 'management',
     snippet: 'Deliver programs and projects within schedule, scope and budget.',
   }),
   job({
     slug: 'registered-nurse-at-aga-khan-hospital-1a2b3c4d',
     title: 'Registered Nurse',
+    category: 'healthcare',
     company: 'Aga Khan University Hospital',
     location_text: 'Kampala, Uganda',
     country: 'UG',
@@ -73,7 +75,7 @@ export const JOBS = [
 
 /** One listing of each non-job type (list pages and detail pages). */
 export const OTHER_KINDS = [
-  job({ slug: 'daad-masters-scholarship-2027-abcdef01', title: 'DAAD Masters Scholarship 2027', company: 'DAAD', kind: 'scholarship', country: 'DE', location_text: 'Bonn, Germany' }),
+  job({ slug: 'daad-masters-scholarship-2027-abcdef01', title: 'DAAD Masters Scholarship 2027', company: 'DAAD', kind: 'scholarship', category: 'education', country: 'DE', location_text: 'Bonn, Germany' }),
   job({ slug: 'supply-of-laptops-tender-kra-1234abcd', title: 'Supply of Laptops', company: 'Kenya Revenue Authority', kind: 'tender' }),
   job({ slug: 'cloud-credits-deal-5678abcd', title: 'Cloud Credits for Startups', company: 'Acme Cloud', kind: 'deal' }),
   job({ slug: 'seed-grant-for-agritech-9abc1234', title: 'Seed Grant for Agritech', company: 'Mastercard Foundation', kind: 'funding' }),
@@ -89,6 +91,8 @@ export const GONE_SLUG = 'removed-role-at-old-co-11111111';
 export const BOOM_SLUG = 'boom-api-error-22222222';
 /** A job whose scraped description carries XSS payloads. */
 export const XSS_SLUG = 'xss-description-at-evil-co-33333333';
+/** A listing whose API record has a mistyped field (title is an object). */
+export const MALFORMED_SLUG = 'malformed-record-at-acme-44444444';
 const XSS_DESCRIPTION =
   '<p>Real text &amp; more.</p><xmp><script>alert(1)</script></xmp><img src=x onerror=alert(2)><a href="javascript:alert(3)">x</a><noscript><p title="</noscript><img src=x onerror=alert(4)>"></noscript><script>alert(5)</script>';
 
@@ -131,8 +135,11 @@ export function opportunity(slug) {
       },
     };
   }
+  if (slug === MALFORMED_SLUG) {
+    return { ...opportunity(JOBS[0].slug), slug, id: 'canon-bad', title: { en: 'Not a string' }, posted_at: 12345 };
+  }
   if (slug === XSS_SLUG) {
-    return { ...opportunity(JOBS[0].slug), slug, id: 'canon-xss', title: 'Evil </title><script>alert(6)</script> Role', description: XSS_DESCRIPTION };
+    return { ...opportunity(JOBS[0].slug), slug, id: 'canon-xss', title: 'Evil </title><script>alert(6)</script> Role', description: XSS_DESCRIPTION, apply_url: 'javascript:alert(7)' };
   }
   if (slug === EXPIRED_SLUG) {
     return {
@@ -187,12 +194,18 @@ export function opportunity(slug) {
   return null;
 }
 
-/** GET /api/opportunities/{slug}/related */
+/**
+ * GET /api/opportunities/{slug}/related. The first job gets the split shape
+ * (similar + same_company); every other slug the older single `results`
+ * list, so both API versions stay covered.
+ */
 export function related(slug) {
   const results = JOBS.filter((j) => j.slug !== slug).slice(0, 2);
   // A non-job related item must never get a card (its list route redirects).
   results.push({ ...JOBS[0], slug: SCHOLARSHIP_SLUG, id: SCHOLARSHIP_SLUG, kind: 'scholarship', title: 'DAAD Masters Scholarship 2027' });
-  return { source_slug: slug, count: results.length, results };
+  if (slug !== JOBS[0].slug) return { source_slug: slug, count: results.length, results };
+  const sameCompany = [{ ...JOBS[3], company: JOBS[0].company }];
+  return { source_slug: slug, count: results.length + 1, similar: results, same_company: sameCompany };
 }
 
 function matches(j, q) {
@@ -248,6 +261,9 @@ function decodeCursor(c) {
   return Number(m[1]);
 }
 
+/** Equality filters /api/search honours (as the backend does). */
+const FILTERS = ['country', 'employment_type', 'remote_type', 'seniority', 'category'];
+
 /** Listings per page in fixture searches (small, so paging is exercised). */
 export const FIXTURE_PAGE = 2;
 
@@ -256,7 +272,10 @@ export function search(params) {
   const start = decodeCursor(params.get('cursor') ?? '');
   const kind = params.get('kind');
   const all = [...JOBS, ...OTHER_KINDS].filter(
-    (j) => matches(j, params.get('q') ?? '') && (!kind || (j.kind ?? 'job') === kind)
+    (j) =>
+      matches(j, params.get('q') ?? '') &&
+      (!kind || (j.kind ?? 'job') === kind) &&
+      FILTERS.every((f) => !params.get(f) || String(j[f] ?? '').toLowerCase() === params.get(f).toLowerCase())
   );
   const page = all.slice(start, start + limit);
   const next = start + page.length;

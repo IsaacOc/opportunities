@@ -33,6 +33,7 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
 )
@@ -108,6 +109,7 @@ func main() {
 	}
 	fanOutURL := strings.TrimSpace(cfg.MatchingFanOutQueueURL)
 
+	var embedPub workersvc.EmbedPublisher
 	canGCP := gcpCredentialsOK()
 	if (isGCPURL(embedURL) || isGCPURL(fanOutURL)) && !canGCP {
 		util.Log(ctx).Warn("worker: GCP Pub/Sub URLs set but GOOGLE_APPLICATION_CREDENTIALS missing/unreadable — embed/fan-out disabled; drain continues")
@@ -124,10 +126,16 @@ func main() {
 			EmbeddingModel:      embModel,
 			EmbeddingDimensions: cfg.EmbeddingDimensions,
 			EmbeddingInputType:  cfg.EmbeddingInputType,
-			HTTPClient:          svc.HTTPClientManager().Client(ctx),
+			// The embedding API takes EMBEDDING_API_KEY, not the service's
+			// OAuth bearer (which would overwrite that Authorization header),
+			// and the extractor retries transport errors and 429/5xx itself
+			// (Frame does not retry underneath): outbound.Options.
+			// HTTP_CLIENT_TIMEOUT still sets the deadline.
+			HTTPClient: svc.HTTPClientManager().Client(ctx, outbound.Options(cfg.GetHTTPClientTimeout())...),
 		})
 		embedH := workersvc.NewEmbedHandler(store, ex)
-		processor.WithEmbedPublisher(workersvc.NewFrameEmbedPublisher(svc, eventsv1.SubjectWorkerEmbed))
+		embedPub = workersvc.NewFrameEmbedPublisher(svc, eventsv1.SubjectWorkerEmbed)
+		processor.WithEmbedPublisher(embedPub)
 		initOpts = append(initOpts,
 			queueurl.RegisterPublisher(eventsv1.SubjectWorkerEmbed, embedURL),
 			frame.WithRegisterSubscriber(eventsv1.SubjectWorkerEmbed, embedSubURL, embedH),
@@ -148,6 +156,16 @@ func main() {
 			Info("worker: opportunity embedding via Frame Queue")
 	} else {
 		util.Log(ctx).Warn("worker: embedding queue disabled (need EMBEDDING_BASE_URL + WORKER_EMBED_QUEUE_URL + credentials)")
+	}
+
+	// Stawi CV Hire listings: the ATS publishes each job's listing state;
+	// this worker owns the catalog, so it applies them.
+	if u := strings.TrimSpace(cfg.EmployerListingQueueURL); u != "" {
+		initOpts = append(initOpts, frame.WithRegisterSubscriber(eventsv1.SubjectEmployerListing, u,
+			workersvc.NewEmployerListingHandler(store, embedPub)))
+		util.Log(ctx).WithField("subscribe", redact.URL(u)).Info("worker: employer (ATS) listings consumed")
+	} else {
+		util.Log(ctx).Warn("worker: EMPLOYER_LISTING_QUEUE_URL unset — Stawi CV Hire jobs never reach the public board")
 	}
 
 	svc.Init(ctx, initOpts...)

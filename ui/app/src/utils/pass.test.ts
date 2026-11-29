@@ -15,6 +15,11 @@ describe('one-month pass helpers', () => {
     ['garbage', true],
   ])('renewalOpen(%s) = %s', (until, open) => expect(renewalOpen(until, NOW)).toBe(open));
 
+  it("shows the UTC date of the pass end, whatever the reader's zone", () => {
+    // 23:30 UTC on the 28th is already the 29th in Nairobi.
+    expect(passDate('2026-12-28T23:30:00Z')).toMatch(/28/);
+  });
+
   it('formats the pass end, or nothing', () => {
     expect(passDate('2026-12-29T00:00:00Z')).toMatch(/2026/);
     expect(passDate('nope')).toBe('');

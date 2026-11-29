@@ -1,9 +1,21 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
-import { planById, type PlanId } from '@/utils/plans';
+import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 
-export function CompletePaymentPanel({ plan, status }: { plan: PlanId | null; status: string }) {
+export function CompletePaymentPanel({
+  plan: serverPlan,
+  status,
+}: {
+  plan: PlanId | null;
+  status: string;
+}) {
+  // A pending signup for a plan that is no longer offered (e.g. an abandoned Managed checkout) is
+  // finished on Starter; a past_due subscriber keeps their plan.
+  const plan: PlanId | null =
+    serverPlan && status !== 'past_due' && !OFFERED_PLANS.some((p) => p.id === serverPlan)
+      ? 'starter'
+      : serverPlan;
   // A free user is not in trouble: offer the plans calmly.
   if (!plan && (status === 'none' || !status)) return <FreePlanPanel />;
   const headline =
