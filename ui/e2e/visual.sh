@@ -10,5 +10,5 @@ ARGS=()
 if [[ "${1:-}" == "--update" ]]; then ARGS+=(--update-snapshots); fi
 exec docker run --rm --init --ipc=host \
   --user "$(id -u):$(id -g)" -e HOME=/tmp -e CI=1 -e VISUAL=1 -e WRANGLER_SEND_METRICS=false \
-  -v "$(cd .. && pwd)":/ui -w /ui/e2e \
+  -v "$(cd ../.. && pwd)":/repo -w /repo/ui/e2e \
   "$IMAGE" npx playwright test tests/visual.spec.ts "${ARGS[@]}"

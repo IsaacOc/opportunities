@@ -1,0 +1,504 @@
+// Pure builders for the server-rendered listing pages (jobs and the other
+// listing types): head tags, JobPosting
+// JSON-LD and the article markup. No Workers APIs here, so the unit tests
+// (ui/e2e/unit) run them under Node. The article markup mirrors what
+// ui/app/src/components/OpportunityDetail.tsx renders for a job, so the React
+// island takes over without moving anything (no layout shift).
+
+import { resolveDeadlineIso, urgencyForDeadline } from '../../ui/app/src/utils/deadline';
+import {
+  employmentTypeLabel,
+  schemaOrgEmploymentType,
+  seniorityLabel,
+} from '../../ui/app/src/utils/labels';
+import { kindRoute } from '../../ui/app/src/utils/opportunityHref';
+import { applyHost, displayTitle, monogram, rowDate, shortDate } from '../../ui/app/src/utils/listing';
+import { daysUntil } from '../../ui/app/src/utils/deadline';
+
+export const SITE_NAME = 'Stawi Jobs';
+
+export interface JobSnapshot {
+  schema_version?: number;
+  kind: string;
+  id: string;
+  slug: string;
+  title: string;
+  description?: string;
+  description_html?: string;
+  issuing_entity: string;
+  apply_url?: string;
+  posted_at?: string;
+  deadline?: string;
+  expires_at?: string;
+  anchor_location?: { country?: string; region?: string; city?: string };
+  remote?: boolean;
+  amount_min?: number;
+  amount_max?: number;
+  currency?: string;
+  categories?: string[];
+  attributes?: Record<string, unknown>;
+}
+
+// ---------------------------------------------------------------------------
+// Escaping
+// ---------------------------------------------------------------------------
+
+export function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** JSON safe to embed in a <script> element: no "</script>", no "<!--". */
+export function jsonForScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+const ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  ndash: '–',
+  mdash: '—',
+  hellip: '…',
+  rsquo: '’',
+  lsquo: '‘',
+  rdquo: '”',
+  ldquo: '“',
+};
+
+/** Decode the HTML entities scraped text commonly carries (titles included). */
+export function decodeEntities(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+    if (e[0] === '#') {
+      const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : m;
+    }
+    return ENTITIES[e.toLowerCase()] ?? m;
+  });
+}
+
+/** Visible text of an HTML fragment, whitespace collapsed. */
+export function plainText(html: string): string {
+  const text = html
+    .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/(p|li|h[1-6]|div|tr)>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ');
+  return decodeEntities(text).replace(/\s+/g, ' ').trim();
+}
+
+/** Cut at a word boundary to at most `max` characters, adding an ellipsis. */
+export function truncate(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max - 1);
+  const at = cut.lastIndexOf(' ');
+  return (at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,.;:–—-]+$/, '') + '…';
+}
+
+// ---------------------------------------------------------------------------
+// Facts derived from the snapshot
+// ---------------------------------------------------------------------------
+
+export function cleanTitle(snap: JobSnapshot): string {
+  return decodeEntities(snap.title || '').trim();
+}
+
+export function cleanCompany(snap: JobSnapshot): string {
+  return decodeEntities(snap.issuing_entity || '').trim();
+}
+
+/** The deadline when the source gave one we can parse, else null. */
+export function sourceDeadline(snap: JobSnapshot): string | null {
+  return resolveDeadlineIso({
+    deadline: snap.deadline,
+    expires_at: snap.expires_at,
+    attributes: snap.attributes ?? null,
+  });
+}
+
+/**
+ * Closed: the source deadline's day has passed. Day-granular, like the
+ * client's urgencyForDeadline (a listing is open all of its deadline day),
+ * so server status and the page's own "expired" banner agree.
+ */
+export function isExpired(snap: JobSnapshot, now: number): boolean {
+  return urgencyForDeadline(sourceDeadline(snap), now) === 'expired';
+}
+
+/**
+ * ISO 8601 for JSON-LD. Date-only values and midnight-UTC timestamps (how the
+ * API stores date-only source deadlines) mean "through that day", so they end
+ * at 23:59:59Z.
+ */
+export function isoInstant(value: string, endOfDay = false): string | null {
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return null;
+  const d = new Date(ms);
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) || d.toISOString().endsWith('T00:00:00.000Z');
+  if (endOfDay && dateOnly) {
+    d.setUTCHours(23, 59, 59, 0);
+  }
+  return d.toISOString().replace('.000Z', 'Z');
+}
+
+function countryName(code: string): string {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'region' }).of(code.toUpperCase()) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+/** "southern_africa" / "east-africa" → "Southern Africa"; real names unchanged. */
+export function humanizePlace(value: string | undefined): string | undefined {
+  const v = value?.trim();
+  if (!v) return undefined;
+  if (!/^[a-z0-9]+(?:[_-][a-z0-9]+)+$/.test(v)) return v;
+  return v
+    .split(/[_-]+/)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+/** City, region, country with duplicates ("Kenya" region in KE) removed. */
+export function locationParts(snap: JobSnapshot): {
+  city?: string;
+  region?: string;
+  country?: string;
+  countryName?: string;
+} {
+  const loc = snap.anchor_location ?? {};
+  const country = loc.country?.trim().toUpperCase() || undefined;
+  const cName = country && /^[A-Z]{2}$/.test(country) ? countryName(country) : country;
+  const city = humanizePlace(loc.city);
+  let region = humanizePlace(loc.region);
+  if (region && (region.toUpperCase() === country || region.toLowerCase() === cName?.toLowerCase() || region === city)) {
+    region = undefined;
+  }
+  return { city, region, country, countryName: cName };
+}
+
+export function placeLine(snap: JobSnapshot): string {
+  const { city, region, countryName: c } = locationParts(snap);
+  return [city, region, c].filter(Boolean).join(', ');
+}
+
+function attr(snap: JobSnapshot, key: string): string | undefined {
+  const v = snap.attributes?.[key];
+  return typeof v === 'string' && v.trim() ? v.trim() : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Head
+// ---------------------------------------------------------------------------
+
+export interface PageMeta {
+  title: string;
+  description: string;
+  canonical: string;
+  ogTitle: string;
+}
+
+export function buildMeta(snap: JobSnapshot, canonical: string): PageMeta {
+  const title = cleanTitle(snap);
+  const company = cleanCompany(snap);
+  const place = placeLine(snap);
+  const heading = company ? `${title} at ${company}` : title;
+  const lead =
+    (snap.kind || 'job') === 'job'
+      ? [
+          company ? `${company} is hiring` : 'Hiring',
+          `${/^[aeiou]/i.test(title) ? 'an' : 'a'} ${title}`,
+          place ? `in ${place}` : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : [`${kindRoute(snap.kind).singular}: ${title}`, company ? `from ${company}` : '', place ? `in ${place}` : '']
+          .filter(Boolean)
+          .join(' ');
+  const body = plainText(snap.description_html ?? snap.description ?? '');
+  return {
+    title: `${heading} — ${SITE_NAME}`,
+    ogTitle: `${heading} · Stawi`,
+    description: truncate(body ? `${lead}. ${body}` : `${lead}.`, 160),
+    canonical,
+  };
+}
+
+/** Tags inserted at the end of <head> (the shell's own copies are removed). */
+export function headTags(meta: PageMeta, opts: { noindex: boolean }): string {
+  const e = escapeHtml;
+  return [
+    `<title>${e(meta.title)}</title>`,
+    `<meta name="description" content="${e(meta.description)}">`,
+    `<link rel="canonical" href="${e(meta.canonical)}">`,
+    opts.noindex ? '<meta name="robots" content="noindex">' : '',
+    `<meta property="og:type" content="website">`,
+    `<meta property="og:site_name" content="${SITE_NAME}">`,
+    `<meta property="og:title" content="${e(meta.ogTitle)}">`,
+    `<meta property="og:description" content="${e(meta.description)}">`,
+    `<meta property="og:url" content="${e(meta.canonical)}">`,
+    `<meta name="twitter:card" content="summary">`,
+    `<meta name="twitter:title" content="${e(meta.ogTitle)}">`,
+    `<meta name="twitter:description" content="${e(meta.description)}">`,
+  ]
+    .filter(Boolean)
+    .join('');
+}
+
+// ---------------------------------------------------------------------------
+// JSON-LD
+// ---------------------------------------------------------------------------
+
+const SALARY_UNIT: Record<string, string> = {
+  hour: 'HOUR',
+  hourly: 'HOUR',
+  day: 'DAY',
+  daily: 'DAY',
+  week: 'WEEK',
+  weekly: 'WEEK',
+  month: 'MONTH',
+  monthly: 'MONTH',
+  year: 'YEAR',
+  yearly: 'YEAR',
+  annual: 'YEAR',
+  annually: 'YEAR',
+};
+
+/**
+ * schema.org JobPosting per Google's job-posting guidelines, or null when a
+ * required property (title, description, datePosted, hiringOrganization) is
+ * missing. validThrough only when the source gave a future deadline.
+ */
+export function buildJobPosting(
+  snap: JobSnapshot,
+  opts: { url: string; descriptionHtml: string; now: number; siteUrl: string }
+): Record<string, unknown> | null {
+  const title = cleanTitle(snap);
+  const company = cleanCompany(snap);
+  const posted = snap.posted_at ? isoInstant(snap.posted_at) : null;
+  if (!title || !company || !posted || !opts.descriptionHtml.trim()) return null;
+  const { city, region, country, countryName: cName } = locationParts(snap);
+  // Google requires jobLocation unless the job is fully remote.
+  if (!city && !region && !country && !snap.remote) return null;
+
+  const ld: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'JobPosting',
+    title,
+    description: opts.descriptionHtml,
+    datePosted: posted,
+    url: opts.url,
+    identifier: { '@type': 'PropertyValue', name: SITE_NAME, value: snap.id || snap.slug },
+    hiringOrganization: { '@type': 'Organization', name: company },
+    directApply: false,
+  };
+
+  const dl = sourceDeadline(snap);
+  const through = dl ? isoInstant(dl, true) : null;
+  if (through && !isExpired(snap, opts.now) && Date.parse(through) > Date.parse(posted)) {
+    ld.validThrough = through;
+  }
+
+  const emp = schemaOrgEmploymentType(attr(snap, 'employment_type'));
+  if (emp) ld.employmentType = emp;
+
+  const logo = attr(snap, 'logo_url');
+  if (logo && /^https:\/\//.test(logo)) {
+    (ld.hiringOrganization as Record<string, unknown>).logo = logo;
+  }
+
+  if (city || region || country) {
+    const address: Record<string, unknown> = { '@type': 'PostalAddress' };
+    if (city) address.addressLocality = city;
+    if (region) address.addressRegion = region;
+    if (country) address.addressCountry = country;
+    ld.jobLocation = { '@type': 'Place', address };
+  }
+  if (snap.remote) {
+    ld.jobLocationType = 'TELECOMMUTE';
+    if (country) ld.applicantLocationRequirements = { '@type': 'Country', name: cName ?? country };
+  }
+
+  const min = Number(snap.amount_min) || 0;
+  const max = Number(snap.amount_max) || 0;
+  const currency = (snap.currency || '').trim().toUpperCase();
+  if ((min > 0 || max > 0) && /^[A-Z]{3}$/.test(currency)) {
+    const unit = SALARY_UNIT[(attr(snap, 'salary_period') ?? 'year').toLowerCase()] ?? 'YEAR';
+    const value: Record<string, unknown> = { '@type': 'QuantitativeValue', unitText: unit };
+    if (min > 0 && max > 0 && max !== min) {
+      value.minValue = Math.min(min, max);
+      value.maxValue = Math.max(min, max);
+    } else {
+      value.value = max || min;
+    }
+    ld.baseSalary = { '@type': 'MonetaryAmount', currency, value };
+  }
+
+  if (snap.apply_url && /^https?:\/\//i.test(snap.apply_url)) {
+    // Applications happen on the employer's (or board's) site.
+    ld.potentialAction = {
+      '@type': 'ApplyAction',
+      target: { '@type': 'EntryPoint', url: snap.apply_url },
+    };
+  }
+  return ld;
+}
+
+export function buildBreadcrumbs(
+  siteUrl: string,
+  title: string,
+  url: string,
+  kind = 'job'
+): Record<string, unknown> {
+  const route = kindRoute(kind);
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: `${siteUrl}/` },
+      { '@type': 'ListItem', position: 2, name: route.plural, item: `${siteUrl}/${route.prefix}/` },
+      { '@type': 'ListItem', position: 3, name: title, item: url },
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Article markup (mirrors OpportunityDetail for kind=job, signed out)
+// ---------------------------------------------------------------------------
+
+const APPLY_VERB: Record<string, string> = { deal: 'Get the deal', tender: 'Bid' };
+const EXPIRED_TEXT: Record<string, string> = {
+  job: 'This job is no longer accepting applications.',
+  scholarship: 'This scholarship is closed.',
+  tender: 'This tender is closed.',
+  deal: 'This deal has expired.',
+  funding: 'This funding call is closed.',
+};
+
+function money(snap: JobSnapshot): string {
+  const min = Number(snap.amount_min) || 0;
+  const max = Number(snap.amount_max) || 0;
+  const cur = (snap.currency || '').trim();
+  if (!cur || (!min && !max)) return '';
+  const f = (n: number) => n.toLocaleString('en-US');
+  const period = attr(snap, 'salary_period') ?? 'year';
+  const range = min && max && min !== max ? `${f(min)}–${f(max)}` : f(max || min);
+  return `${cur} ${range}/${period}`;
+}
+
+/**
+ * The job article, wrapped like OpportunityDetail's root. `descriptionHtml`
+ * must already be sanitised (sanitizeDescription).
+ */
+/**
+ * The article the job page island renders first (OpportunityDetail.tsx),
+ * as static HTML: same boxes and classes, so React replacing it moves
+ * nothing (CLS) and crawlers read the whole listing without JS.
+ */
+export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: number): string {
+  const e = escapeHtml;
+  const title = displayTitle(cleanTitle(snap));
+  const company = cleanCompany(snap);
+  const { city, region, countryName: cName } = locationParts(snap);
+  const expired = isExpired(snap, now);
+  const route = kindRoute(snap.kind);
+  const loginHref = `/login/?next=${encodeURIComponent(`/${route.prefix}/${snap.slug}/?apply=1`)}`;
+  const emp = employmentTypeLabel(attr(snap, 'employment_type'));
+  const sen = seniorityLabel(attr(snap, 'seniority'));
+  const pay = money(snap);
+  const logo = attr(snap, 'logo_url');
+  const host = applyHost(snap.apply_url);
+  const verb = APPLY_VERB[route.kind] ?? 'Apply';
+  const applyLabel = host ? `${verb} on ${host}` : 'Apply now';
+  const place = [city, region, cName].filter(Boolean).join(', ');
+  const deadline = sourceDeadline(snap);
+
+  const facts: [string, string][] = [];
+  const where = [place, snap.remote ? 'Remote' : ''].filter(Boolean).join(' · ');
+  if (where) facts.push(['Location', where]);
+  if (route.kind === 'job') {
+    if (emp) facts.push(['Job type', emp]);
+    if (sen) facts.push(['Level', sen]);
+    facts.push(['Pay', pay || 'Not stated']);
+  } else if (pay) {
+    facts.push(['Value', pay]);
+  }
+
+  const posted = rowDate(null, snap.posted_at ?? null, now)?.label ?? '';
+  let timeline = posted ? `<p class="meta mt-6">${e(posted)}</p>` : '';
+  if (deadline) {
+    const left = daysUntil(deadline, now);
+    if (left !== null) {
+      const leftText = left < 0 ? 'Closed' : left === 0 ? 'Closes today' : `${left} ${left === 1 ? 'day' : 'days'} left`;
+      timeline =
+        `<div class="mt-7 max-w-xl" role="group" aria-label="${e([posted, leftText, `closes ${shortDate(deadline, now)}`].filter(Boolean).join(', '))}">` +
+        '<div class="relative h-2.5 rounded-full bg-surface-muted ring-1 ring-inset ring-muted" aria-hidden="true"></div>' +
+        `<div class="mt-3 flex justify-between gap-3 text-sm text-secondary" aria-hidden="true"><span>${e(posted)}</span>` +
+        `<span class="${left <= 3 ? 'font-semibold text-warning-ink' : 'font-semibold text-main'}">${e(leftText)}</span>` +
+        `<span>Closes <b class="text-main">${e(shortDate(deadline, now))}</b></span></div></div>`;
+    }
+  }
+
+  const applyBtn = (cls: string) =>
+    !expired && snap.apply_url
+      ? `<a href="${e(loginHref)}" class="${cls}" rel="nofollow" data-testid="apply-button"><span class="min-w-0 break-words">${e(applyLabel)}</span></a>`
+      : `<a href="/${route.prefix}/" class="${cls}">Browse open ${e(route.plural.toLowerCase())}</a>`;
+
+  return [
+    '<div class="container-page min-h-screen pb-32 pt-6 sm:pt-10 lg:pb-10" data-ssr="job">',
+    '<div class="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-16">',
+    '<article class="min-w-0">',
+    `<nav aria-label="Breadcrumb" class="text-sm text-secondary"><ol class="flex flex-wrap items-center gap-1.5"><li class="flex items-center gap-1.5"><a href="/${route.prefix}/" class="rounded underline-offset-[3px] hover:text-main hover:underline">${e(route.plural)}</a></li></ol></nav>`,
+    expired ? `<p class="callout-warn mt-5" role="status">${e(EXPIRED_TEXT[route.kind] ?? EXPIRED_TEXT.job!)}</p>` : '',
+    '<header class="mt-6">',
+    '<div class="flex items-center gap-3 text-lg font-semibold text-main">',
+    logo && /^https:\/\//.test(logo)
+      ? `<img src="${e(logo)}" alt="" width="48" height="48" class="h-12 w-12 shrink-0 rounded-leaf-sm border border-muted bg-surface object-contain">`
+      : `<span class="grid h-12 w-12 shrink-0 place-items-center rounded-leaf-sm bg-surface-muted text-lg font-bold text-brand-ink" aria-hidden="true">${e(monogram(company))}</span>`,
+    `<span class="min-w-0 break-words">${e(company)}</span>`,
+    '</div>',
+    `<h1 class="mt-4 break-words text-4xl [overflow-wrap:anywhere] sm:text-5xl">${e(title)}</h1>`,
+    facts.length
+      ? `<dl class="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 sm:flex sm:flex-wrap sm:gap-x-10" data-testid="job-facts">${facts
+          .map(([k, v]) => `<div class="min-w-0"><dt class="text-sm font-semibold text-secondary">${e(k)}</dt><dd class="mt-0.5 break-words font-semibold text-main">${e(v)}</dd></div>`)
+          .join('')}</dl>`
+      : '',
+    timeline,
+    '</header>',
+    `<section class="prose-job mt-8" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${descriptionHtml}</section>`,
+    '</article>',
+    '<aside class="hidden lg:block" aria-label="Apply"><div class="sticky top-24 flex flex-col gap-6"><div class="flex flex-col gap-3 rounded-leaf bg-surface-muted p-6">',
+    applyBtn('btn-primary btn-block btn-lg h-auto whitespace-normal py-3 text-center leading-snug'),
+    '</div></div></aside>',
+    '</div>',
+    '<div class="fixed inset-x-0 bottom-0 z-30 border-t border-muted bg-surface/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 shadow-sticky backdrop-blur lg:hidden"><div class="mx-auto flex max-w-container items-center gap-2">',
+    applyBtn('btn-primary min-w-0 flex-1 whitespace-normal text-center leading-tight'),
+    '</div></div>',
+    '</div>',
+  ].join('');
+}
+
+function ago(iso: string, now: number): string {
+  const diff = Math.max(0, now - Date.parse(iso));
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(iso).toLocaleDateString('en-US');
+}

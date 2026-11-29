@@ -56,8 +56,8 @@ async function waitFor(url, ms = 60_000) {
 }
 
 const children = [];
-function start(cmd, args, env = {}) {
-  const c = spawn(cmd, args, { cwd: E2E, env: { ...process.env, ...env }, stdio: 'ignore' });
+function start(cmd, args, env = {}, cwd = E2E) {
+  const c = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: 'ignore' });
   children.push(c);
   return c;
 }
@@ -73,9 +73,15 @@ async function localSite() {
     if (out !== s) writeFileSync(f, out);
   });
   start('node', ['fixture-api.mjs'], { FIXTURE_API_PORT: String(API_PORT) });
-  start('npx', ['wrangler', 'pages', 'dev', pub, '--port', String(SITE_PORT), '--ip', '127.0.0.1',
-    '--binding', `JOBS_API_URL=http://127.0.0.1:${API_PORT}/opportunities`, '--compatibility-date=2026-11-01'],
-    { WRANGLER_SEND_METRICS: 'false' });
+  // From the repo root, where Pages looks for functions/ (server-rendered
+  // job and list pages), as in playwright.config.ts.
+  const state = join(E2E, '.lh-wrangler-state');
+  rmSync(state, { recursive: true, force: true });
+  start(join(E2E, 'node_modules/.bin/wrangler'), ['pages', 'dev', pub, '--persist-to', state, '--port', String(SITE_PORT),
+    '--inspector-port', '9239', '--ip', '127.0.0.1',
+    '--binding', `JOBS_API_URL=http://127.0.0.1:${API_PORT}/opportunities`,
+    '--binding', 'SITE_URL=https://opportunities.stawi.org', '--compatibility-date=2026-11-01'],
+    { WRANGLER_SEND_METRICS: 'false' }, resolve(E2E, '../..'));
   const base = `http://127.0.0.1:${SITE_PORT}`;
   await waitFor(`http://127.0.0.1:${API_PORT}/__hits`);
   await waitFor(`${base}/`);

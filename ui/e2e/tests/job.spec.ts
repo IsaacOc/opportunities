@@ -63,11 +63,12 @@ test.describe('search → job → apply', () => {
     await expect(page.getByRole('link', { name: 'Browse open jobs' }).first()).toHaveAttribute('href', '/jobs/');
   });
 
-  test('a missing listing gets a real not-found page with a way on', async ({ page }) => {
+  test('a missing listing answers 404 with the site not-found page and a way on', async ({ page }) => {
     await mockBackends(page);
-    await page.goto(`/jobs/${MISSING_SLUG}/`);
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('This job has closed or moved.');
-    await expect(page.getByRole('link', { name: 'Browse open jobs' })).toHaveAttribute('href', '/jobs/');
+    const res = await page.goto(`/jobs/${MISSING_SLUG}/`);
+    expect(res?.status()).toBe(404);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('This page has moved on.');
+    await expect(page.getByRole('search', { name: 'Search jobs' })).toBeVisible();
   });
 
   test('the page does not shift while it loads', async ({ page }) => {
