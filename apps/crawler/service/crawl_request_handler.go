@@ -59,13 +59,24 @@ type CrawlRunStore interface {
 	Fail(ctx context.Context, id, owner, code, message string, dFound, dEmitted, dRejected int) error
 }
 
+// SourceReconciler requests the post-crawl reconciliation of a source's
+// listings (satisfied by *jobqueue.Store).
+type SourceReconciler interface {
+	RequestSourceReconcile(ctx context.Context, req jobqueue.ReconcileRequest) error
+}
+
 // CrawlRequestDeps bundles the handler's collaborators so construction
 // stays one-shot and tests can inject fakes without ceremony.
 type CrawlRequestDeps struct {
 	Svc *frame.Service
 	// IngestQueue is the required durable PostgreSQL processing boundary.
 	IngestQueue *jobqueue.Store
-	Sources     SourceGetter
+	// Reconciler records, on the crawl database, that a source finished a
+	// full crawl; the dual-DB worker then deactivates the listings that crawl
+	// did not observe on the product database (the crawler holds no product
+	// tables). Nil skips reconciliation.
+	Reconciler SourceReconciler
+	Sources    SourceGetter
 	// StatusSetter (optional) pauses a source the handler can't crawl — no
 	// connector and no recipe (e.g. an individual ATS board whose connector was
 	// migrated to an aggregate recipe). nil disables auto-pause.
@@ -195,6 +206,29 @@ func NewCrawlRequestHandler(deps CrawlRequestDeps) *CrawlRequestHandler {
 		deps.Owner = "crawler-" + xid.New().String()
 	}
 	return &CrawlRequestHandler{deps: deps}
+}
+
+// requestReconcile asks the worker to deactivate the listings a complete
+// pass did not observe. Skipped for frontier sources (their runs only
+// discover URLs: listings are fetched later and known URLs are not
+// re-fetched) and for a pass that observed nothing (an empty, blocked or
+// challenge-page crawl proves nothing about the board).
+func (h *CrawlRequestHandler) requestReconcile(ctx context.Context, src *domain.Source, run *domain.CrawlRun, found, emitted int) {
+	if h.deps.Reconciler == nil || (src.FrontierEnabled && h.deps.Frontier != nil) {
+		return
+	}
+	log := util.Log(ctx).WithField("source_id", src.ID).WithField("run_id", run.ID)
+	if found <= 0 || emitted <= 0 {
+		log.WithField("jobs_found", found).WithField("jobs_emitted", emitted).
+			Warn("crawl.request: complete pass observed no listings; not reconciling")
+		return
+	}
+	err := h.deps.Reconciler.RequestSourceReconcile(ctx, jobqueue.ReconcileRequest{
+		SourceID: src.ID, RunID: run.ID, CrawlStartedAt: run.StartedAt, JobsFound: found, JobsEmitted: emitted,
+	})
+	if err != nil {
+		log.WithError(err).Warn("crawl.request: source reconciliation request failed")
+	}
 }
 
 // sameCursor reports whether two resume cursors denote the same position
@@ -689,7 +723,8 @@ pages:
 			}
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
-			if complete, reason := connectors.Completeness(iter); !complete {
+			complete, reason := connectors.Completeness(iter)
+			if !complete {
 				// The run reached its end without observing the whole
 				// board (a page cap, a skipped page, tenant or detail, or
 				// a connector that cannot tell).
@@ -698,10 +733,8 @@ pages:
 			}
 			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete failed")
-			} else if h.deps.IngestQueue != nil {
-				if e := h.deps.IngestQueue.ReconcileSource(ctx, src.ID, run.StartedAt); e != nil {
-					log.WithError(e).Warn("crawl.request: source reconciliation failed")
-				}
+			} else if complete {
+				h.requestReconcile(ctx, src, run, run.JobsFound+jobsFound, run.JobsEmitted+jobsEmitted)
 			}
 		}
 	}
