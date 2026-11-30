@@ -11,7 +11,7 @@
 
 import { apiGet, cacheNamespace, isPreviewHost, type Env } from './env';
 import { decodeEntities, jsonForScript } from './job-page';
-import { buildId, islandSearch } from './build';
+import { buildId, islandSearch, stylesheetPreload } from './build';
 import type { IslandEnv, Need, Rendered } from '../../ui/app/src/ssr/entry';
 
 const CACHE = 'public, max-age=60, s-maxage=120, stale-while-revalidate=600';
@@ -98,6 +98,8 @@ export async function serveIsland(
     .transform(new Response(text, shell));
 
   const headers = new Headers(shell.headers);
+  const preload = stylesheetPreload(text);
+  if (preload) headers.append('Link', preload);
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('Cache-Control', CACHE);
   headers.delete('Content-Length');
