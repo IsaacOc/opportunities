@@ -16,6 +16,8 @@ export function CompletePaymentPanel({
     serverPlan && status !== 'past_due' && !OFFERED_PLANS.some((p) => p.id === serverPlan)
       ? 'starter'
       : serverPlan;
+  // A free user is not in trouble: offer the plans calmly.
+  if (!plan && (status === 'none' || !status)) return <FreePlanPanel />;
   const headline =
     status === 'past_due'
       ? "Your last payment didn't go through"
@@ -81,6 +83,27 @@ function RetryCheckoutButton({ plan }: { plan: PlanId }) {
         {busy ? 'Opening payment…' : `Pay $${info.price}/mo`}
       </Button>
       {err && <p className="mt-2 text-xs text-danger-ink">{err}</p>}
+    </div>
+  );
+}
+
+/** Settings → Subscription for someone on the free shortlist. */
+function FreePlanPanel() {
+  return (
+    <div className="well" data-testid="free-plan-panel">
+      <h2 className="text-xl font-bold">You're on the free plan</h2>
+      <p className="mt-1 text-sm text-secondary">
+        You see your top matches in full. A plan shows every match the morning it appears, with
+        one-tap apply and fit scores.
+      </p>
+      <div className="mt-4 flex flex-wrap gap-3">
+        <a className="btn-primary btn-sm" href="/onboarding/?plan=starter">
+          Choose a plan
+        </a>
+        <a className="btn-secondary btn-sm" href="/pricing/">
+          Compare plans
+        </a>
+      </div>
     </div>
   );
 }

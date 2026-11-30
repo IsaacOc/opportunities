@@ -38,6 +38,9 @@ for (const scheme of ['light', 'dark'] as const) {
         await page.goto(path);
         await page.waitForLoadState('networkidle');
         await page.evaluate(() => document.fonts.ready);
+        // Nothing may push the page wider than the phone (a full-page shot would hide it).
+        const vw = page.viewportSize()?.width ?? 0;
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vw);
         await expect(page).toHaveScreenshot(`${name}--${scheme}.png`, { fullPage: true });
       });
     }

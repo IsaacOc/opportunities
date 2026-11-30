@@ -32,6 +32,7 @@ describe('Starter is the only plan on offer', () => {
     render(
       <BillingPanel
         plan="starter"
+        onRenew={vi.fn()}
         onOpenPlanChange={vi.fn()}
         onOpenCancel={vi.fn()}
         t={(k, fallback) => fallback ?? k}

@@ -56,13 +56,12 @@ title = "Stawi CV"
   posthogHost        = ""
 
   # Free tier (owner decision, 2026-11-29): signed-in users who have not paid
-  # land on the dashboard (never the paywall) and see a free shortlist: the
-  # first freeShortlistSize matches in full, the rest locked behind an
-  # upgrade prompt. freeTierDashboard = false restores the hard paywall
-  # (unpaid users are sent to /onboarding/). Override at build time with
-  # HUGO_PARAMS_freeTierDashboard / HUGO_PARAMS_freeShortlistSize.
+  # land on the dashboard (never the paywall) and see a free shortlist. What
+  # the free plan gets lives in data/free_tier.json, which the matching API
+  # reads too (it enforces the limits). freeTierDashboard = false restores
+  # the hard paywall (unpaid users are sent to /onboarding/); override at
+  # build time with HUGO_PARAMS_freeTierDashboard.
   freeTierDashboard  = true
-  freeShortlistSize  = 3
 
 [params.nav]
   logo = "/images/logo.svg"

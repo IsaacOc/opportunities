@@ -1,6 +1,7 @@
 import type { PlanId } from '@/utils/plans';
 import { authRuntime } from '@/auth/runtime';
 import type { ProfileFieldsPayload } from '@/utils/structuredCV';
+import { passEnd, type LegacySubscriptionFields } from '@/api/candidates';
 
 export type { ProfileFieldsPayload };
 
@@ -338,8 +339,9 @@ export async function deleteAccount(reason?: string): Promise<{ ok: boolean }> {
 export interface MeSubscription {
   plan: string | null;
   status: 'none' | 'active' | 'past_due' | 'cancelled' | 'trial';
-  renews_at?: string;
-  /** True when user cancelled; access remains until renews_at / period end. */
+  /** End of the current one-month pass (passes do not renew automatically). */
+  access_until?: string;
+  /** The holder turned off the "buy another month" reminders; access still runs to access_until. */
   cancel_at_period_end?: boolean;
   agent?: { name: string; email: string } | null;
   queued_matches: number;
@@ -354,10 +356,10 @@ export interface MeSubscription {
  * invents status "none" from a 5xx (that re-prompted paid users).
  */
 export async function fetchMeSubscription(): Promise<MeSubscription> {
-  const normalize = (body: MeSubscription): MeSubscription => ({
+  const normalize = (body: MeSubscription & LegacySubscriptionFields): MeSubscription => ({
     plan: body.plan ?? null,
     status: body.status ?? 'none',
-    renews_at: body.renews_at,
+    access_until: passEnd(body),
     cancel_at_period_end: Boolean(body.cancel_at_period_end),
     agent: body.agent ?? null,
     queued_matches: body.queued_matches ?? 0,
@@ -449,4 +451,57 @@ export function uploadErrorInfo(err: unknown): UploadErrorInfo {
   const retry = /"retry_after_seconds"\s*:\s*(\d+)/.exec(body);
   if (retry) out.retryAfterSeconds = Number(retry[1]);
   return out;
+}
+
+/**
+ * What to tell the person when a CV upload fails, from the problem code and
+ * status (one wording for the CV tab and onboarding).
+ */
+export function uploadErrorMessage(err: unknown): { text: string; kind: 'error' | 'info' } {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  const info = uploadErrorInfo(err);
+  if (info.status === 429 || info.code === 'rate_limited') {
+    const mins = Math.max(1, Math.ceil((info.retryAfterSeconds ?? 600) / 60));
+    return {
+      text: `You have uploaded several CVs in a short time. Try again in about ${mins} minute${mins === 1 ? '' : 's'}.`,
+      kind: 'info',
+    };
+  }
+  if (info.status === 413 || info.code === 'document_too_large') {
+    return {
+      text: 'That file is too large or too complex to read. Try a smaller PDF or DOCX (under 10 MB, text not scans).',
+      kind: 'error',
+    };
+  }
+  if (/text_extraction|empty_cv|unsupported/i.test(msg)) {
+    return {
+      text: 'We could not read that file. Try a text-based PDF, DOCX, or TXT (not a scanned image).',
+      kind: 'error',
+    };
+  }
+  if (info.code === 'parser_busy') {
+    return { text: "We're busy reading CVs right now. Try again in a minute.", kind: 'info' };
+  }
+  if (info.code === 'enqueue_failed' || info.code === 'structure_unavailable') {
+    return {
+      text: 'We could not start reading your CV. Please try again in a few minutes.',
+      kind: 'error',
+    };
+  }
+  if (/structure_failed/i.test(msg)) {
+    return {
+      text: 'AI could not finish sectioning your CV. Please retry — we do not leave a half-imported profile for you to complete by hand.',
+      kind: 'error',
+    };
+  }
+  if (/store_failed|502|503|504/i.test(msg)) {
+    return {
+      text: 'Upload hit a storage issue. Please retry in a moment — if it persists, contact support.',
+      kind: 'error',
+    };
+  }
+  if (/not authenticated|TOKEN|401/i.test(msg)) {
+    return { text: 'Session expired — sign in again, then re-upload your CV.', kind: 'error' };
+  }
+  return { text: 'Could not upload your CV. Please try again.', kind: 'error' };
 }

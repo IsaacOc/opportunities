@@ -4,6 +4,7 @@ import { authRuntime } from '@/auth/runtime';
 import { resolvePostLoginPath } from '@/auth/postLoginRedirect';
 import { fetchMeSubscription } from '@/api/candidates';
 import { useAuth } from '@/providers/AuthProvider';
+import { withReturnHash } from '@/auth/returnHash';
 
 /**
  * /auth/callback/ — landing page for the OIDC full-page redirect.
@@ -86,7 +87,7 @@ async function runCompletion(): Promise<CompletionResult> {
     }
 
     const sub = await fetchMeSubscription();
-    const target = resolvePostLoginPath(returnTo, sub.status);
+    const target = withReturnHash(resolvePostLoginPath(returnTo, sub.status));
     window.location.replace(target);
     return { ok: true };
   } catch (err) {

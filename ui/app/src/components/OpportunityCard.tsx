@@ -47,6 +47,8 @@ interface Props {
   onDismiss?: (matchId: string, opportunityId: string) => void;
   isPending?: boolean;
   actionsMode?: OpportunityCardActionsMode;
+  /** Free tier may hide the fit score (ui/data/free_tier.json fitScore). */
+  showScore?: boolean;
 }
 
 const STATUS_KEYS: Record<string, StringKey> = {
@@ -67,6 +69,7 @@ export function OpportunityCard({
   onDismiss,
   isPending,
   actionsMode = 'full',
+  showScore = true,
 }: Props) {
   const { t } = useI18n();
   const { hasSession } = useAuth();
@@ -84,7 +87,7 @@ export function OpportunityCard({
     closingUrgency === 'today' || closingUrgency === 'urgent' || closingUrgency === 'soon';
   const matchPct = scoreToPercent(item.score);
   const isMatched = matchPct != null && matchPct > 0;
-  const why = whyMatched(item.score);
+  const why = showScore ? whyMatched(item.score) : null;
   const canDismiss = Boolean(item.match_id && onDismiss);
   const typeMeta = snapshot?.kind ? getTypeMeta(snapshot.kind) : null;
   const listingHref = snapshot ? detailUrl(snapshot) : '';
@@ -136,7 +139,7 @@ export function OpportunityCard({
   );
 
   const scoreBadge =
-    isMatched && matchPct != null ? (
+    showScore && isMatched && matchPct != null ? (
       <span
         className="shrink-0 rounded-lg bg-brand/10 px-2.5 py-1 text-sm font-semibold tabular-nums text-brand-ink"
         title="Match score (CV + preferences fit)"

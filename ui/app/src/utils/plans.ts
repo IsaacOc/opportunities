@@ -86,6 +86,11 @@ export const PLANS: Plan[] = [
  * Managed stays in PLANS so an existing subscriber still renders, but it is never offered. */
 export const OFFERED_PLANS: Plan[] = PLANS.filter((p) => p.id === 'starter');
 
+/** The plan to sell for a requested one: itself when offered, else Starter (never a hidden plan). */
+export function offeredPlan(id: PlanId | null | undefined): PlanId {
+  return OFFERED_PLANS.some((p) => p.id === id) ? (id as PlanId) : 'starter';
+}
+
 export function planById(id: PlanId): Plan {
   const p = PLANS.find((x) => x.id === id);
   if (!p) throw new Error(`unknown plan: ${id}`);

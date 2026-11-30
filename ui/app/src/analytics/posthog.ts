@@ -166,3 +166,10 @@ export interface ApplyClickAttrs {
 export function trackApplyClick(attrs: ApplyClickAttrs): void {
   withClient((p) => p.capture('apply_click', { ...attrs }));
 }
+
+/** Where a WhatsApp group link was shown. */
+export type WhatsAppPlacement = 'dashboard_card' | 'onboarding' | 'settings_help';
+
+export function trackWhatsAppJoin(placement: WhatsAppPlacement): void {
+  withClient((p) => p.capture('whatsapp_join_click', { placement }));
+}

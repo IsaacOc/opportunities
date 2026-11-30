@@ -1,3 +1,4 @@
+import { rememberReturnHash } from './returnHash';
 /**
  * Kick off the same OIDC flow as the nav Sign-in control.
  * Does not navigate to /onboarding/ first — returnTo is the current page,
@@ -37,6 +38,7 @@ export async function startLoginReturningTo(
   returnTo: string
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const original = window.location.pathname + window.location.search + window.location.hash;
+  rememberReturnHash(returnTo);
   let swap = returnTo !== original;
   if (swap) {
     try {

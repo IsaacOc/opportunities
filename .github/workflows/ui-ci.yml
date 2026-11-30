@@ -197,7 +197,7 @@ jobs:
           WRANGLER_SEND_METRICS: 'false'
         run: |
           cd ui/e2e
-          npx playwright test tests/visual.spec.ts
+          npx playwright test tests/visual.spec.ts tests/visual-app.spec.ts
 
       - name: Upload diffs
         if: failure()
