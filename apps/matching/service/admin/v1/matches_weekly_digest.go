@@ -19,6 +19,7 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // DigestAudienceMember is one entitled subscriber considered for a match digest.
@@ -84,6 +85,10 @@ type DigestMatchSource interface {
 	ListTopUnseenMatchesForDigest(ctx context.Context, candidateID, channel string, limit int) ([]matching.DigestMatch, error)
 	InsertNotificationReceipts(ctx context.Context, candidateID, channel string, items []matching.DigestMatch) error
 }
+
+// recordFeedbackLookupFailed counts a failed vote lookup (a variable so
+// tests can observe it without the global meter provider).
+var recordFeedbackLookupFailed = telemetry.RecordFeedbackLookupFailed
 
 // MatchesWeeklyDigestDeps bundles the collaborators for the match-digest
 // sweep. KNN / Store / EventLog / Reranker / Weights are the same
@@ -349,6 +354,11 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		var lErr error
 		top, lErr = unseen.ListTopUnseenMatchesForDigest(ctx, key, "email", 3)
 		if lErr != nil {
+			// Any failure holds the digest back; only a failed vote lookup
+			// (fail closed) is counted with the other feedback lookups.
+			if errors.Is(lErr, matching.ErrFeedbackLookup) {
+				recordFeedbackLookupFailed(telemetry.FeedbackPathMatchesDigest)
+			}
 			log.WithError(lErr).WithField("candidate_id", m.ID).
 				Warn("matches-digest: list unseen matches failed")
 			resp.Failed++
@@ -432,7 +442,7 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		// after a successful send, so a failed digest leaves the promise.
 		if deps.SeekerDB != nil && deps.Store != nil {
 			if sErr := candidatestore.SettleFirstMatchPromise(ctx, deps.SeekerDB, deps.Store, key,
-				matching.ShortlistFloor(deps.DefaultMinScore)); sErr != nil {
+				0, matching.ShortlistFloor(deps.DefaultMinScore)); sErr != nil {
 				log.WithError(sErr).WithField("candidate_id", m.ID).
 					Warn("matches-digest: could not settle the first-match promise")
 			}

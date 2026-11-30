@@ -269,3 +269,38 @@ type FeedbackEvalCase struct {
 	Features EvalSeekerFeatures `json:"features"`
 	Labels   []FeedbackLabel    `json:"labels"`
 }
+
+// MinGroupSize is the small-group suppression threshold for everything
+// feedback reports leave the database with: no supply-gap group and no
+// exported eval case stands for fewer seekers than this. It is suppression
+// on the riskiest pair of features, not a formal k-anonymity guarantee
+// over every exported feature.
+const MinGroupSize = 5
+
+// caseGroup is the quasi-identifier of an eval case: its occupation and
+// home country, the features most likely to single a seeker out.
+func caseGroup(c FeedbackEvalCase) string {
+	occ := "(unknown)"
+	if len(c.Features.Titles) > 0 {
+		occ = NormalizeOccupation(c.Features.Titles[0])
+	}
+	return occ + "|" + c.Features.HomeCountry
+}
+
+// SuppressSmallGroups keeps the cases whose occupation and home country at
+// least k cases share, in their order, and reports how many it suppressed.
+func SuppressSmallGroups(cases []FeedbackEvalCase, k int) (kept []FeedbackEvalCase, suppressed int) {
+	n := map[string]int{}
+	for _, c := range cases {
+		n[caseGroup(c)]++
+	}
+	kept = make([]FeedbackEvalCase, 0, len(cases))
+	for _, c := range cases {
+		if n[caseGroup(c)] >= k {
+			kept = append(kept, c)
+		} else {
+			suppressed++
+		}
+	}
+	return kept, suppressed
+}

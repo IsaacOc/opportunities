@@ -275,7 +275,8 @@ func fitJudgedFully(f FitResult, p *SeekerProfile, job JobFacts) bool {
 // unretireRankedSQL ranks the retired, untouched matches of the listings per
 // candidate (best first) and decides which still fit the candidate's weekly
 // budget, counted like CountNonOverflowThisWeek: rows created in the last 7
-// days that are neither overflow nor retired. Rows older than a week are
+// days that are neither overflow nor retired. Matches the location nudge
+// retired are left to it. Rows older than a week are
 // outside that window and always restored. No daily-cap check is needed:
 // the daily cap counts 'generated' match events and a restore writes none.
 const unretireRankedSQL = `
@@ -287,6 +288,11 @@ WITH r AS (
     FROM candidate_matches m
    WHERE m.opportunity_id = ANY($1) AND m.status = 'retired'
      AND m.viewed_at IS NULL AND m.applied_at IS NULL AND m.dismissed_at IS NULL
+     -- The location nudge's own retirements are its to restore
+     -- (Store.ApplyAvoidToMatches, when the country leaves the seeker's
+     -- avoid list): unretiring them here would show on-site roles in a
+     -- country the seeker still avoids.
+     AND COALESCE(m.metadata->>'retired_by', '') <> '` + retiredByNudge + `'
 ), used AS (
   SELECT c.candidate_id, count(*) AS n
     FROM candidate_matches c
@@ -306,7 +312,7 @@ WITH r AS (
 const unretireSQL = unretireRankedSQL + `
 UPDATE candidate_matches m
    SET status = CASE WHEN ranked.keep THEN 'new' ELSE 'overflow' END,
-       metadata = (m.metadata - 'retired') || jsonb_build_object('unretired',
+       metadata = (m.metadata - 'retired' - 'retired_by') || jsonb_build_object('unretired',
                    jsonb_build_object('at', to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
                                       'was', m.metadata->'retired',
                                       'parked_overflow', NOT ranked.keep)),

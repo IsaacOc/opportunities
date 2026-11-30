@@ -36,6 +36,10 @@ type emptyStateResp struct {
 	Empty       bool                `json:"empty"`
 	Alerts      emptyStateAlerts    `json:"alerts"`
 	Suggestions []matching.Widening `json:"suggestions"`
+	// AvoidCountries is the location nudge in force (countries whose
+	// on-site roles the seeker's "wrong location" votes keep out), offered
+	// with a Reset (DELETE /me/location-nudge).
+	AvoidCountries []string `json:"avoid_countries,omitempty"`
 }
 
 // matchSeeker is what both endpoints need about the signed-in seeker.
@@ -170,13 +174,31 @@ func (d *Deps) alertQuiet(paid bool) time.Duration {
 	return time.Duration(d.FreeTier.Lim().AlertDelayHours) * time.Hour
 }
 
+// shortlistWindow is how much of the shortlist the seeker sees: the free
+// tier's visible count, or 0 (all of it) for a paid seeker.
+func (d *Deps) shortlistWindow(ctx context.Context, key string) (int, error) {
+	paid, err := d.FreeTier.Paid(ctx, key)
+	if err != nil {
+		return 0, err
+	}
+	if paid {
+		return 0, nil
+	}
+	return max(d.FreeTier.Lim().VisibleMatches, 1), nil
+}
+
 // settleFirstMatch drops the first-match promise once the shortlist has a
 // match (after a refresh or widening that may have written one).
 func (d *Deps) settleFirstMatch(ctx context.Context, matchKey string) {
 	if d.DB == nil || d.Matches == nil {
 		return
 	}
-	if err := candidatestore.SettleFirstMatchPromise(ctx, d.DB, d.Matches, matchKey, d.shortlistFloor()); err != nil {
+	window, err := d.shortlistWindow(ctx, matchKey)
+	if err != nil {
+		util.Log(ctx).WithError(err).Warn("matches: plan lookup failed; first-match promise left as is")
+		return
+	}
+	if err := candidatestore.SettleFirstMatchPromise(ctx, d.DB, d.Matches, matchKey, window, d.shortlistFloor()); err != nil {
 		util.Log(ctx).WithError(err).Warn("matches: could not settle the first-match promise")
 	}
 }
@@ -190,9 +212,14 @@ func EmptyStateHandler(d *Deps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, code, kind, msg)
 			return
 		}
+		// Unpaid: only the visible window counts (a rejected match keeps its
+		// slot, so a locked one never moves up into view).
+		window := 0
+		if !ms.paid {
+			window = max(d.FreeTier.Lim().VisibleMatches, 1)
+		}
 		hasMatch := func() (bool, error) {
-			sl, err := d.Matches.FreeShortlist(ctx, ms.matchKey, 1, 0, d.shortlistFloor())
-			return err == nil && len(sl.Rows) > 0, err
+			return d.Matches.HasShownMatch(ctx, ms.matchKey, window, d.shortlistFloor())
 		}
 		notEmpty := func() {
 			d.EmptyStates.drop(ctx, ms.matchKey)
@@ -265,6 +292,13 @@ func EmptyStateHandler(d *Deps) http.HandlerFunc {
 					}
 				}
 				resp.Suggestions = sugg
+			}
+		}
+		if ms.seeker != nil && len(ms.seeker.AvoidCountries) > 0 {
+			resp.AvoidCountries = ms.seeker.AvoidCountries
+		} else if ms.seeker == nil {
+			if p, err := candidatestore.LoadSeekerProfile(ctx, d.DB, ms.matchKey); err == nil && p != nil && len(p.AvoidCountries) > 0 {
+				resp.AvoidCountries = p.AvoidCountries
 			}
 		}
 		d.EmptyStates.put(ctx, ms.matchKey, resp)

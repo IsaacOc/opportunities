@@ -17,8 +17,10 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // OpportunityFanOutConsumerDeps wires Path A (new opportunity → candidates).
@@ -214,9 +216,6 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 		if c.deps.DB == nil {
 			continue
 		}
-		if c.markedNotForMe(ctx, m.CandidateID, m.OpportunityID) {
-			continue
-		}
 		ok, err := candidateWantsMatchAlerts(ctx, c.deps.DB, m.CandidateID)
 		if err != nil {
 			util.Log(ctx).WithError(err).WithField("candidate_id", m.CandidateID).
@@ -238,6 +237,12 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 		if c.deps.Alerts == nil {
 			util.Log(ctx).WithField("candidate_id", m.CandidateID).
 				Warn("opportunity_fanout: no alert dispatcher — match alert not sent")
+			continue
+		}
+		// Only now, for a candidate who would get an alert, read their vote
+		// (most fan-out matches alert no one), and before the first-match
+		// claim, so a rejected listing never uses up that promise.
+		if c.markedNotForMe(ctx, m.CandidateID, m.OpportunityID) {
 			continue
 		}
 		if first {
@@ -278,16 +283,17 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 
 // markedNotForMe reports whether the candidate marked the listing "not for
 // me" (seen on its listing page before fan-out matched it). A failed lookup
-// sends the alert: the vote still hides it from the shortlist and digests.
+// counts as marked: no alert now (fail closed: see "Fail behaviour" in pkg/matching/feedback.go).
 func (c *OpportunityFanOutConsumer) markedNotForMe(ctx context.Context, candidateID, opportunityID string) bool {
 	if c.deps.Feedback == nil {
 		return false
 	}
 	fb, err := c.deps.Feedback.Get(ctx, candidateID, []string{opportunityID})
 	if err != nil {
+		telemetry.RecordFeedbackLookupFailed(telemetry.FeedbackPathFanout)
 		util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).
-			Warn("fanout: match feedback lookup failed; alert not suppressed")
-		return false
+			Warn("fanout: match feedback lookup failed; alert not sent (fail closed)")
+		return true
 	}
 	f, ok := fb[opportunityID]
 	return ok && f.Vote == matching.VoteNotForMe
@@ -322,13 +328,28 @@ func (c *OpportunityFanOutConsumer) firstMatch(ctx context.Context, candidateID,
 	if err != nil || !owed || c.deps.Store == nil {
 		return false, err
 	}
-	visible := 3
-	if c.deps.Alerts != nil && c.deps.Alerts.FreeTier != nil {
-		visible = max(c.deps.Alerts.FreeTier.Lim().VisibleMatches, 1)
+	// The same window the empty state uses (Store.HasShownMatch): the free
+	// tier's visible count for an unpaid seeker, the whole shortlist for a
+	// paid one (whose rejected higher-ranked matches must not push a new
+	// match out of reach).
+	window := 3
+	var gate *freetier.Gate
+	if c.deps.Alerts != nil {
+		gate = c.deps.Alerts.FreeTier
 	}
-	sl, err := c.deps.Store.FreeShortlist(ctx, candidateID, visible, 0, c.deps.DefaultMinScore)
+	if gate != nil {
+		window = max(gate.Lim().VisibleMatches, 1)
+		paid, err := gate.Paid(ctx, candidateID)
+		if err != nil {
+			return false, fmt.Errorf("first match plan for %s: %w", candidateID, err)
+		}
+		if paid {
+			window = 0
+		}
+	}
+	on, err := c.deps.Store.OnShortlist(ctx, candidateID, opportunityID, window, c.deps.DefaultMinScore)
 	if err != nil {
 		return false, fmt.Errorf("first match shortlist for %s: %w", candidateID, err)
 	}
-	return sl.Allows(opportunityID), nil
+	return on, nil
 }

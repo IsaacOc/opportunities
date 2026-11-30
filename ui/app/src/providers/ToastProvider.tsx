@@ -31,19 +31,41 @@ const ACTION_DISMISS_MS = 8_000;
 function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string) => void }) {
   const [exiting, setExiting] = useState(false);
   const duration = toast.durationMs ?? (toast.action ? ACTION_DISMISS_MS : AUTO_DISMISS_MS);
+  // The countdown pauses while the pointer is over the toast or focus is
+  // inside it, so an Undo being reached for never disappears under the
+  // pointer or the keyboard (WCAG 2.2.1 timing adjustable).
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = hovered || focused;
+  const remaining = useRef(duration);
+  const startedAt = useRef(0);
 
   useEffect(() => {
+    if (paused) return;
+    startedAt.current = Date.now();
     const timer = setTimeout(() => {
       setExiting(true);
       setTimeout(() => onDismiss(toast.id), 200);
-    }, duration);
-    return () => clearTimeout(timer);
-  }, [toast.id, onDismiss, duration]);
+    }, remaining.current);
+    return () => {
+      clearTimeout(timer);
+      remaining.current = Math.max(0, remaining.current - (Date.now() - startedAt.current));
+    };
+  }, [toast.id, onDismiss, paused]);
 
   return (
     <div
-      role={toast.action ? 'status' : 'alert'}
-      aria-live={toast.action ? 'polite' : 'assertive'}
+      data-testid="toast"
+      data-paused={paused || undefined}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onDismiss(toast.id);
+      }}
       className={`flex items-start gap-3 rounded-lg border p-4 shadow-md transition-all duration-200 ${
         exiting ? 'translate-x-full opacity-0' : 'translate-x-0 opacity-100'
       } ${VARIANT_CLASSES[toast.variant]}`}
@@ -89,23 +111,37 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
   );
 }
 
+/**
+ * Ordinary toasts go in a polite live region (role=status) that is always
+ * in the page, empty when there is nothing to say: a region must exist
+ * before content is added for screen readers to announce it. An error toast
+ * is its own role=alert element outside that region (an alert is announced
+ * when it is inserted), so each toast is announced exactly once.
+ */
 function ToastStack() {
   const toasts = useToastStore((s) => s.toasts);
   const dismiss = useToastStore((s) => s.dismiss);
-
-  if (toasts.length === 0) return null;
+  const errors = toasts.filter((t) => t.variant === 'error');
+  const others = toasts.filter((t) => t.variant !== 'error');
 
   return (
-    <div
-      className="pointer-events-none fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-4 right-4 z-[9999] flex flex-col gap-2 sm:bottom-4 sm:left-auto sm:w-full sm:max-w-sm"
+    <section
       aria-label="Notifications"
+      className="pointer-events-none fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-4 right-4 z-[9999] flex flex-col gap-2 sm:bottom-4 sm:left-auto sm:w-full sm:max-w-sm"
     >
-      {toasts.map((t) => (
-        <div key={t.id} className="pointer-events-auto">
+      {errors.map((t) => (
+        <div key={t.id} role="alert" className="pointer-events-auto">
           <ToastItem toast={t} onDismiss={dismiss} />
         </div>
       ))}
-    </div>
+      <div role="status" aria-live="polite" className="flex flex-col gap-2 empty:hidden">
+        {others.map((t) => (
+          <div key={t.id} className="pointer-events-auto">
+            <ToastItem toast={t} onDismiss={dismiss} />
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
