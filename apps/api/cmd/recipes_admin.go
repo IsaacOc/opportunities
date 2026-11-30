@@ -36,13 +36,30 @@ import (
 type recipeGenerateFn func(ctx context.Context, sourceID string, sampleURLs []string, reason string) error
 
 type recipesAdmin struct {
-	sources    sourceAdminRepo
-	recipes    *repository.RecipeRepository
-	registry   *opportunity.Registry
-	client     *httpx.Client
-	connReg    *connectors.Registry
-	passThresh float64
-	generate   recipeGenerateFn
+	sources  sourceAdminRepo
+	recipes  *repository.RecipeRepository
+	registry *opportunity.Registry
+	client   *httpx.Client
+	connReg  *connectors.Registry
+	// passThreshold is the crawler's recipe pass threshold
+	// (recipe.pass_threshold), read per test-run so the test applies the
+	// same gate generation does.
+	passThreshold func(ctx context.Context) float64
+	generate      recipeGenerateFn
+}
+
+// defaultPassThreshold is recipe.pass_threshold's default, used when no
+// settings store is wired.
+const defaultPassThreshold = 0.8
+
+func (a *recipesAdmin) passThresh(ctx context.Context) float64 {
+	if a.passThreshold == nil {
+		return defaultPassThreshold
+	}
+	if t := a.passThreshold(ctx); t > 0 {
+		return t
+	}
+	return defaultPassThreshold
 }
 
 func registerRecipesAdmin(
@@ -53,23 +70,24 @@ func registerRecipesAdmin(
 	client *httpx.Client,
 	connReg *connectors.Registry,
 	generate recipeGenerateFn,
+	passThreshold func(ctx context.Context) float64,
 ) {
 	a := &recipesAdmin{
-		sources:    sources,
-		recipes:    recipes,
-		registry:   reg,
-		client:     client,
-		connReg:    connReg,
-		passThresh: 0.8,
-		generate:   generate,
+		sources:       sources,
+		recipes:       recipes,
+		registry:      reg,
+		client:        client,
+		connReg:       connReg,
+		passThreshold: passThreshold,
+		generate:      generate,
 	}
 	// More specific routes first.
 	mux.HandleFunc("GET /admin/sources/{id}/recipe", requireAdmin(a.handleGetActive))
 	mux.HandleFunc("GET /admin/sources/{id}/recipes", requireAdmin(a.handleHistory))
-	mux.HandleFunc("PUT /admin/sources/{id}/recipe", requireAdmin(a.handlePut))
+	mux.HandleFunc("PUT /admin/sources/{id}/recipe", requireAdminTx(a.handlePut))
 	mux.HandleFunc("POST /admin/sources/{id}/recipe/test", requireAdmin(a.handleTestRecipe))
 	mux.HandleFunc("POST /admin/sources/{id}/recipe/generate", requireAdmin(a.handleGenerate))
-	mux.HandleFunc("POST /admin/sources/{id}/recipe/rollback", requireAdmin(a.handleRollback))
+	mux.HandleFunc("POST /admin/sources/{id}/recipe/rollback", requireAdminTx(a.handleRollback))
 	mux.HandleFunc("POST /admin/sources/{id}/test", requireAdmin(a.handleTestSource))
 }
 
@@ -223,6 +241,7 @@ func (a *recipesAdmin) handlePut(w http.ResponseWriter, r *http.Request) {
 	if model == "" {
 		model = "operator"
 	}
+	prev, _ := a.recipes.Active(r.Context(), src.ID)
 	if err := a.recipes.Activate(r.Context(), src.ID, &rec, 1.0, model, map[string]any{
 		"source": "admin_put", "at": time.Now().UTC(),
 	}); err != nil {
@@ -233,7 +252,7 @@ func (a *recipesAdmin) handlePut(w http.ResponseWriter, r *http.Request) {
 	_ = a.sources.Update(r.Context(), src.ID, map[string]any{
 		"needs_tuning": false, "needs_tuning_at": nil,
 	})
-	logAction(r, "recipe_activate", src.ID)
+	recordAudit(r, adminAudit, "recipe.activate", "recipe", src.ID, prev, &rec)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "activated": true, "source_id": src.ID, "recipe": rec,
 	})
@@ -299,11 +318,12 @@ func (a *recipesAdmin) handleTestRecipe(w http.ResponseWriter, r *http.Request) 
 func (a *recipesAdmin) dryRunRecipe(ctx context.Context, src *domain.Source, rec *recipe.Recipe, sampleN int) (map[string]any, error) {
 	fetcher := recipe.NewHTTPFetcher(a.client)
 	ex := recipe.NewExecutor(rec, fetcher)
+	threshold := a.passThresh(ctx)
 
 	out := map[string]any{
 		"source_id":   src.ID,
 		"acquisition": rec.Acquisition,
-		"threshold":   a.passThresh,
+		"threshold":   threshold,
 		"structural":  "ok",
 		"verified":    false,
 	}
@@ -380,13 +400,12 @@ func (a *recipesAdmin) dryRunRecipe(ctx context.Context, src *domain.Source, rec
 	out["pass_rate"] = rep.PassRate
 	out["sample_fetch_notes"] = fetchNotes
 	out["gate"] = "detail_samples"
-	out["verified"] = rep.PassRate >= a.passThresh && len(items) > 0
+	out["verified"] = rep.PassRate >= threshold && len(items) > 0
 	return out, nil
 }
 
 type generateRecipeRequest struct {
 	SampleURLs []string `json:"sample_urls,omitempty"`
-	Reason     string   `json:"reason,omitempty"`
 }
 
 func (a *recipesAdmin) handleGenerate(w http.ResponseWriter, r *http.Request) {
@@ -401,15 +420,22 @@ func (a *recipesAdmin) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	var req generateRecipeRequest
 	_ = decodeJSON(r, &req)
-	reason := req.Reason
+	reason := adminReason(r) // the body's "reason", read by the admin gate
 	if reason == "" {
 		reason = "admin_manual"
 	}
+	// The request is an event to the crawler (another store): an intent row
+	// first (refused without it), then the outcome.
+	finish, ok := beginAudit(w, r, "recipe.generate", "recipe", src.ID, nil, map[string]any{"reason": reason, "sample_urls": req.SampleURLs})
+	if !ok {
+		return
+	}
 	if err := a.generate(r.Context(), src.ID, req.SampleURLs, reason); err != nil {
+		finish(map[string]any{"emitted": false})
 		writeError(w, http.StatusInternalServerError, "emit_failed", err.Error())
 		return
 	}
-	logAction(r, "recipe_generate", src.ID)
+	finish(map[string]any{"emitted": true})
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"ok": true, "queued": true, "source_id": src.ID,
 		"message": "recipe.generate.v1 emitted; crawler will synthesize and activate if pass rate clears threshold",
@@ -440,12 +466,13 @@ func (a *recipesAdmin) handleRollback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing_version", "version required")
 		return
 	}
+	prev, _ := a.recipes.Active(r.Context(), src.ID)
 	if err := a.recipes.Rollback(r.Context(), src.ID, req.Version); err != nil {
 		writeError(w, http.StatusBadRequest, "rollback_failed", err.Error())
 		return
 	}
-	logAction(r, "recipe_rollback", src.ID)
 	rec, _ := a.recipes.Active(r.Context(), src.ID)
+	recordAudit(r, adminAudit, "recipe.rollback", "recipe", src.ID, prev, map[string]any{"version": req.Version, "recipe": rec})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "source_id": src.ID, "version": req.Version, "recipe": rec,
 	})

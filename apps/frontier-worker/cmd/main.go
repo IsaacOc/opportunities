@@ -24,6 +24,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
@@ -88,6 +89,11 @@ func main() {
 		}
 		log.WithField("kinds", reg.Known()).Info("opportunity registry: loaded from disk")
 	}
+
+	// Runtime crawl settings (admin UI) overlay env before anything is sized.
+	settingsRepo := crawlsettings.NewRepository(dbFn)
+	settings := crawlsettings.NewProvider(settingsRepo, crawlsettings.WithReport(crawlsettings.ComponentFrontier, settingsRepo))
+	applySettings(ctx, &cfg, settings)
 
 	// Repositories.
 	sourceRepo := repository.NewSourceRepository(dbFn)
@@ -200,7 +206,11 @@ func main() {
 					handler.Tick(bgCtx)
 				}
 			}
-		}}),
+		}},
+			// Keeps this worker's effective-values report fresh (the admin
+			// surface shows it; its knobs apply at the next start).
+			background.Loop{Name: "crawl-settings", Run: settings.Run},
+		),
 	)
 
 	// Loose mode — the worker subscribes to the catch-all

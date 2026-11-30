@@ -58,6 +58,33 @@ type apiConfig struct {
 	// the source-management surface. Cloud Run product deploys keep this false.
 	SourceAdminEnabled bool `env:"SOURCE_ADMIN_ENABLED" envDefault:"false"`
 
+	// CrawlDatabaseURL is the crawl database for the admin surface in the
+	// split deployment (DATABASE_URL is then the product database). Empty:
+	// one database holds both (dev).
+	CrawlDatabaseURL string `env:"CRAWL_DATABASE_URL" envDefault:""`
+
+	// MatchingAdminURL is the in-cluster matching service root the admin
+	// re-fan/retire tool calls with the operator's JWT, e.g.
+	// http://opportunities-matching.<ns>.svc. Empty disables the tool.
+	MatchingAdminURL string `env:"MATCHING_ADMIN_URL" envDefault:""`
+
+	// AdminTenantID and AdminPartitionID are the operator tenancy: only a
+	// verified admin token issued for this tenancy may use the admin surface
+	// (an admin of any other partition, e.g. a Hire workspace, may not).
+	// Required when SOURCE_ADMIN_ENABLED=true.
+	AdminTenantID    string `env:"ADMIN_TENANT_ID" envDefault:""`
+	AdminPartitionID string `env:"ADMIN_PARTITION_ID" envDefault:""`
+
+	// AdminKetoNamespace, AdminKetoObject and AdminKetoPermission are the
+	// mandatory crawl-operator check: the operator's profile must hold the
+	// permission on that one object (opportunities_ops:crawl#crawl_operate),
+	// granted by an explicit Keto tuple, not by being a partition admin. The
+	// api will not start with the admin surface on and no Keto authorizer
+	// (AUTHORIZATION_SERVICE_READ_URI).
+	AdminKetoNamespace  string `env:"ADMIN_KETO_NAMESPACE" envDefault:"opportunities_ops"`
+	AdminKetoObject     string `env:"ADMIN_KETO_OBJECT" envDefault:"crawl"`
+	AdminKetoPermission string `env:"ADMIN_KETO_PERMISSION" envDefault:"crawl_operate"`
+
 	// FlagRateLimitPerMinute caps POST /opportunities/{slug}/flag per client
 	// IP per minute on each replica. 0 disables the limit.
 	FlagRateLimitPerMinute int `env:"FLAG_RATE_LIMIT_PER_MINUTE" envDefault:"10"`
@@ -244,6 +271,17 @@ func main() {
 	// the source-level verifier (reachability + robots + sample
 	// extraction) and own the pending → verified → active lifecycle.
 	// The flag-triage routes follow the same toggle (see below).
+	if err := configureAdminGate(ctx, svc.SecurityManager(), &cfg.ConfigurationDefault, adminGateOptions{
+		Enabled: cfg.SourceAdminEnabled, TenantID: cfg.AdminTenantID, PartitionID: cfg.AdminPartitionID,
+		KetoNamespace: cfg.AdminKetoNamespace, KetoObject: cfg.AdminKetoObject, KetoPermission: cfg.AdminKetoPermission,
+	}); err != nil {
+		log.WithError(err).Fatal("api: admin gate")
+	}
+
+	if cfg.SourceAdminEnabled && strings.TrimSpace(cfg.CrawlDatabaseURL) == "" {
+		log.Warn("api: CRAWL_DATABASE_URL unset; the admin surface uses DATABASE_URL for crawl tables (single-database mode). In the split deployment settings written here would never reach the crawl workers")
+	}
+
 	if cfg.SourceAdminEnabled {
 		// Source lifecycle mutations emit sources.scheduling.changed.v1 so the
 		// crawler creates/archives the per-source Trustage crawl schedule. The

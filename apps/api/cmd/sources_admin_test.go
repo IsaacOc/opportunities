@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"github.com/pitabwire/frame/v3/security"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/freshness"
@@ -221,7 +220,7 @@ type fakeDispatcher struct {
 	persistFail bool
 }
 
-func (f *fakeDispatcher) VerifyAndPersist(_ context.Context, id string) (*domain.VerificationReport, error) {
+func (f *fakeDispatcher) Verify(_ context.Context, id string) (*domain.Source, *domain.VerificationReport, error) {
 	f.calls = append(f.calls, id)
 	rep := f.report
 	if rep == nil {
@@ -237,10 +236,17 @@ func (f *fakeDispatcher) VerifyAndPersist(_ context.Context, id string) (*domain
 			OverallPass:    true,
 		}
 	}
-	if f.persistFail {
-		return rep, f.err
+	if f.err != nil && !f.persistFail {
+		return nil, nil, f.err
 	}
-	return rep, f.err
+	return &domain.Source{BaseModel: domain.BaseModel{ID: id}}, rep, nil
+}
+
+func (f *fakeDispatcher) Persist(_ context.Context, _ *domain.Source, _ *domain.VerificationReport) error {
+	if f.persistFail {
+		return f.err
+	}
+	return nil
 }
 
 // adminTestHarness builds a sourcesAdmin with fakes and registers the
@@ -289,18 +295,12 @@ extraction_prompt: ""
 	return a, repo, disp, mux
 }
 
-func authHeader() string {
-	return "Bearer fake.jwt.token"
-}
-
 // setAdminAuth attaches an admin Bearer header AND admin-role claims
 // to the request context, matching what Frame's security middleware
 // would do upstream in production. Required by requireAdmin, which
 // gates on both the header and the 'admin' role in claims.
 func setAdminAuth(req *http.Request) {
-	req.Header.Set("Authorization", authHeader())
-	claims := &security.AuthenticationClaims{Roles: []string{"admin"}}
-	*req = *req.WithContext(claims.ClaimsToContext(req.Context()))
+	*req = *asVerified(req, operatorClaims("admin"))
 }
 
 func TestSourcesAdmin_RequireAdmin(t *testing.T) {

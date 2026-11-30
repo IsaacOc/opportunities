@@ -121,6 +121,11 @@ func (p ExpiryPolicy) withDefaults() ExpiryPolicy {
 	if p.MaxTotal <= 0 {
 		p.MaxTotal = d.MaxTotal
 	}
+	// The share rule must be reachable: a floor above the cap would let a
+	// sweep hide up to the cap whatever the share.
+	if p.MinRows > p.MaxRows {
+		p.MinRows = p.MaxRows
+	}
 	// A source the per-source limits let through must fit in one sweep.
 	if p.MaxTotal < p.MaxRows {
 		p.MaxTotal = p.MaxRows
@@ -130,24 +135,25 @@ func (p ExpiryPolicy) withDefaults() ExpiryPolicy {
 
 // SourceExpiry is what the sweep found, and did, for one source.
 type SourceExpiry struct {
-	SourceID string
+	SourceID string `json:"source_id"`
 	// StaleBefore is the last_seen_at before which the source's listings
 	// count as gone.
-	StaleBefore time.Time
+	StaleBefore time.Time `json:"stale_before"`
 	// Active and WouldExpire count the source's listings (canonicals).
-	Active, WouldExpire int64
+	Active      int64 `json:"active"`
+	WouldExpire int64 `json:"would_expire"`
 	// Expired is how many were hidden (0 in dry-run, parked or skipped).
-	Expired int64
+	Expired int64 `json:"expired"`
 	// Parked: the breaker refused the sweep for this source.
-	Parked bool
+	Parked bool `json:"parked"`
 	// Skipped: another replica held the source's sweep lock.
-	Skipped bool
+	Skipped bool `json:"skipped"`
 	// Deferred: hiding this source's listings would have taken the sweep
 	// over MaxTotal; they wait for the next sweep.
-	Deferred bool
+	Deferred bool `json:"deferred"`
 	// Closed: the source is closed to the crawler past the grace period; it
 	// was parked for an operator (closed_source_parks), nothing hidden.
-	Closed bool
+	Closed bool `json:"closed"`
 }
 
 // ExpireStale runs one retention expiry sweep at now: for every source with
@@ -201,7 +207,7 @@ func (s *Store) ExpireStale(ctx context.Context, p ExpiryPolicy, now time.Time) 
 			out = append(out, res)
 			continue
 		}
-		res, err := s.expireSource(ctx, sourceID, threshold, p, int64(p.MaxTotal)-total)
+		res, err := s.expireSource(ctx, sourceID, threshold, p, int64(p.MaxTotal)-total, false)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -425,7 +431,7 @@ func (s *Store) ReleaseClosedSource(ctx context.Context, sourceID, operator stri
 	sp := p
 	sp.Mode = ReconcileEnforce
 	sp.MaxFraction, sp.MinRows, sp.MaxRows = 1, closedReleaseCeiling, closedReleaseCeiling
-	res, err := s.expireSource(ctx, sourceID, threshold, sp, closedReleaseCeiling)
+	res, err := s.expireSource(ctx, sourceID, threshold, sp, closedReleaseCeiling, false)
 	if err != nil {
 		return res, err
 	}
@@ -473,7 +479,9 @@ func sourceHealthy(status string, needsTuning bool, consecutiveFailures int) boo
 
 // expireSource sweeps one source; remaining is how many more listings the
 // sweep may hide before the global cap.
-func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore time.Time, p ExpiryPolicy, remaining int64) (SourceExpiry, error) {
+//
+// force bypasses the blast-radius breaker (an operator release, ReleaseExpiry).
+func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore time.Time, p ExpiryPolicy, remaining int64, force bool) (SourceExpiry, error) {
 	res := SourceExpiry{SourceID: sourceID, StaleBefore: staleBefore}
 	err := s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var locked bool
@@ -490,8 +498,7 @@ func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore t
 			return err
 		}
 		res.Active, res.WouldExpire = active, wouldHide
-		res.Parked = wouldHide > int64(p.MaxRows) ||
-			(wouldHide >= int64(p.MinRows) && float64(wouldHide) > p.MaxFraction*float64(active))
+		res.Parked = !force && breakerParks(p, active, wouldHide)
 		if wouldHide == 0 || res.Parked || p.Mode != ReconcileEnforce {
 			return nil
 		}
@@ -537,4 +544,98 @@ func measureStaleLineage(tx *gorm.DB, sourceID string, staleBefore time.Time) (a
 		return 0, 0, fmt.Errorf("measure stale lineage: %w", err)
 	}
 	return row.Active, row.WouldHide, nil
+}
+
+// ReleaseCeiling bounds an operator release of one source's expiry: even with
+// the breaker bypassed, a release that would hide more listings than this is
+// deferred (reported, nothing hidden).
+const ReleaseCeiling = 10000
+
+// ErrReleaseClosedSource: the source is closed to the crawler (robots.txt
+// or its terms); its listings are released with ReleaseClosedSource.
+var ErrReleaseClosedSource = errors.New("jobqueue: the source is closed to the crawler; release it as a closed source")
+
+// ErrReleaseNeedsEnforce refuses a release while expiry is not enforcing.
+var ErrReleaseNeedsEnforce = errors.New("jobqueue: expiry release needs expiry mode enforce")
+
+// ReleaseExpiry runs the expiry of one source now with the blast-radius
+// breaker bypassed: the operator reviewed the source's crawls and confirmed
+// its listings are gone. The staleness rules (minimum age, missed runs,
+// maximum age) still decide which listings qualify, and ReleaseCeiling caps
+// the release.
+func (s *Store) ReleaseExpiry(ctx context.Context, sourceID string, p ExpiryPolicy, now time.Time) (SourceExpiry, error) {
+	if s == nil || s.db == nil {
+		return SourceExpiry{}, errors.New("jobqueue: database is not configured")
+	}
+	p = p.withDefaults()
+	if p.Mode != ReconcileEnforce {
+		return SourceExpiry{}, ErrReleaseNeedsEnforce
+	}
+	threshold, closed, err := s.expiryThreshold(ctx, sourceID, p, now.UTC())
+	if err != nil {
+		return SourceExpiry{}, err
+	}
+	if closed {
+		// A source closed to the crawler is parked by its own rule and
+		// released through ReleaseClosedSource.
+		return SourceExpiry{}, ErrReleaseClosedSource
+	}
+	if threshold.IsZero() {
+		return SourceExpiry{SourceID: sourceID}, nil
+	}
+	res, err := s.expireSource(ctx, sourceID, threshold, p, ReleaseCeiling, true)
+	if err == nil {
+		util.Log(ctx).WithField("source_id", sourceID).WithField("expired", res.Expired).
+			WithField("would_expire", res.WouldExpire).WithField("deferred", res.Deferred).
+			Warn("catalog expiry: operator released the breaker for one source")
+	}
+	return res, err
+}
+
+// breakerParks is the blast-radius breaker: a sweep that would hide more than
+// MaxRows of a source's listings, or at least MinRows and over MaxFraction of
+// them, leaves the source alone.
+func breakerParks(p ExpiryPolicy, active, wouldHide int64) bool {
+	return wouldHide > int64(p.MaxRows) ||
+		(wouldHide >= int64(p.MinRows) && float64(wouldHide) > p.MaxFraction*float64(active))
+}
+
+// PreviewExpiry measures what a sweep with p would do at now, per source,
+// without changing anything and without taking the per-source sweep locks:
+// a preview never makes the worker's sweep skip a source. Counts can drift
+// from a concurrent sweep's; it is a preview.
+func (s *Store) PreviewExpiry(ctx context.Context, p ExpiryPolicy, now time.Time) ([]SourceExpiry, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("jobqueue: database is not configured")
+	}
+	p = p.withDefaults()
+	now = now.UTC()
+	var sources []string
+	if err := s.product()(ctx, true).WithContext(ctx).Raw(`SELECT DISTINCT source_id FROM opportunity_sources
+		WHERE active AND last_seen_at < ? ORDER BY source_id`, now.Add(-p.MinAge)).Scan(&sources).Error; err != nil {
+		return nil, fmt.Errorf("list sources with stale listings: %w", err)
+	}
+	out := make([]SourceExpiry, 0, len(sources))
+	var errs []error
+	for _, sourceID := range sources {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		threshold, closed, err := s.expiryThreshold(ctx, sourceID, p, now)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if threshold.IsZero() {
+			continue
+		}
+		active, wouldHide, err := measureStaleLineage(s.product()(ctx, true).WithContext(ctx), sourceID, threshold)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("preview source %s: %w", sourceID, err))
+			continue
+		}
+		out = append(out, SourceExpiry{SourceID: sourceID, StaleBefore: threshold, Active: active,
+			WouldExpire: wouldHide, Parked: !closed && breakerParks(p, active, wouldHide), Closed: closed})
+	}
+	return out, errors.Join(errs...)
 }
