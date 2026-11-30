@@ -98,14 +98,51 @@ complete only when it saw the whole board. In the sitemap connector a
 detail page that answers 404 or 410 is a takedown; any other unproductive
 detail page (401, 403, 429, 5xx, a transport error, robots.txt, or a 200
 without a usable JobPosting) truncates the pass (`detail_fetch`). Workday
-never vouches for a whole board. Recipes do the same: a detail page that
-answers 2xx but yields no usable listing (no title, unparseable, or the
-recipe cannot build from it) truncates the pass (`detail_unusable`) on
-sitemap and HTML listings; an empty page past the first ends an HTML
-`next_link` or API `cursor` crawl as `ambiguous_end`, as `page_param` does,
-and so does an API cursor that does not advance. Whatever the connector,
-a run in which the accept gate refused any listing is recorded as
-`items_rejected`: it neither reconciles nor moves the incremental cutoff.
+never vouches for a whole board. In recipes, an empty page past the first
+ends an HTML `next_link` or API `cursor` crawl as `ambiguous_end`, as
+`page_param` does, and so does an API cursor that does not advance.
+
+**Listings seen but not stored.** A listing the accept gate refuses, or a
+recipe detail page that answers 2xx but yields no usable listing (no title,
+unparseable, or the recipe cannot build from it), does not truncate the
+pass. The crawler records every one (`unobserved_listings`: external id,
+apply URL, page URL) as each page is read, before the page's progress is
+saved, so a slice that crashes or loses its lease loses none. A listing's
+page URL is its own detail page; api-mode records carry none (the API page
+is shared by every record).
+
+When the run's pass reconciles, the worker matches each one to the source's
+held lineage by a per-listing value only: its external id, apply URL or
+page URL equal to exactly one active lineage's `external_id`, `apply_url` or
+`source_url` (recorded on every sighting). A value several lineages share
+identifies nothing, so one refused record cannot shield a page or tenant. A
+match counts as observed (its `last_seen_at` moves to the run's start, and
+only when the reconcile applies: a dry-run or parked reconcile writes
+nothing) and is kept. One that matches nothing was never held and does not
+block the board only when none of its values matches any held lineage and
+it has an identity of its own beyond its page. Otherwise it could be a held
+listing under another identity: no usable identity, identities naming
+different listings, a value several held listings share (a generic careers
+page as apply link) with no unmatched page URL of its own, or only its page
+URL to go on (a connector's fallback external id is the page URL, or its
+other values are shared) while some listing the reconcile would take down
+has no page URL recorded yet (rows from before the column). Then the reconcile is aborted and nothing is
+hidden. A page that the recipe's explicit `list.detail_pattern` rules out
+(a category or pagination page the link pattern picked up) cannot be a
+listing and is ignored; without a pattern no URL shape is guessed.
+
+A run with more than 2,000 such listings, or one that started more than 25
+days before its reconcile runs (they are kept 30 days), is not reconciled.
+These listings never stop the incremental cutoff from moving. Without a
+recorder (tests, tools) a pass with such listings is recorded as
+`items_rejected` and not reconciled.
+
+The `(source_id, source_url)` index on `opportunity_sources` is built by the
+product setup Job with `CREATE INDEX CONCURRENTLY` after AutoMigrate (an
+invalid one from a failed build is dropped and rebuilt), and the column is
+added beforehand under a 5s lock timeout. For one release the worker
+checks at start whether the column exists and, if the setup Job has not
+added it yet, ingests without writing it rather than failing.
 
 **Sitemaps.** robots.txt that cannot be read closes the host; otherwise a
 host is closed only when every root sitemap is disallowed or forbidden. A
