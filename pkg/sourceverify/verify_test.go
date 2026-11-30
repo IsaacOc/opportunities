@@ -15,6 +15,8 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // stubHTTP returns a fixed response for every request.
@@ -296,7 +298,7 @@ Allow: /private/public
 User-agent: badbot
 Disallow: /
 `
-	allowed := parseRobots(body, "stawi-bot/1.0").allowed
+	allowed := robots.Parse(body, "stawi-bot/1.0").Allowed
 	if !allowed("/jobs") {
 		t.Errorf("expected /jobs allowed under * group")
 	}
@@ -307,8 +309,22 @@ Disallow: /
 		t.Errorf("/private/public/x should be allowed (longer match)")
 	}
 
-	bad := parseRobots(body, "badbot").allowed
+	bad := robots.Parse(body, "badbot").Allowed
 	if bad("/anything") {
 		t.Errorf("badbot should be disallowed everywhere")
+	}
+}
+
+// Boards whose terms forbid crawling are blocked hosts: they can be neither
+// registered nor verified (so a verification cannot reach or un-pause
+// them).
+func TestIsBlockedHostCoversTermsForbiddenBoards(t *testing.T) {
+	for host, want := range map[string]bool{
+		"www.jobberman.com": true, "jobberman.com.gh": true, "www.brightermonday.co.ke": true,
+		"brightermonday.co.ug": true, "www.myjobmag.co.ke": false,
+	} {
+		if got := IsBlockedHost(host); got != want {
+			t.Errorf("IsBlockedHost(%q) = %v, want %v", host, got, want)
+		}
 	}
 }

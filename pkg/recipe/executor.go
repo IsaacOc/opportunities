@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -22,7 +23,9 @@ import (
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
@@ -44,6 +47,12 @@ const (
 	TruncatedNextURL       = "next_url_invalid"
 	TruncatedUnpaginated   = "unpaginated_listing"
 	TruncatedSitemapFetch  = "sitemap_fetch_failed"
+	// TruncatedPageClosed: a page after the first is closed to the crawler
+	// by robots.txt or the site's terms; the pass stops there.
+	TruncatedPageClosed = "page_closed"
+	// TruncatedSitemapChanged: a resumed sitemap pass could not find the
+	// last URL it finished and fell back to a position.
+	TruncatedSitemapChanged = "sitemap_changed"
 	// TruncatedAmbiguousEnd: the crawl stopped on an empty page past the
 	// first, or on a repeat of the previous page; a block or challenge page
 	// looks the same, so the pass is not vouched for as complete.
@@ -54,6 +63,38 @@ const (
 // own retries: the slice ends with an error and the run is retried later from
 // this page, instead of the crawl ending as if the board were done.
 var ErrRateLimited = errors.New("recipe: rate limited")
+
+// ErrAuthorizationPending is an api page refused because the key or appname
+// the recipe sends is not (yet) authorised: a 401, or a 403 whose body says
+// so (authorizationPending). It is a state of the source, not a fault of
+// the recipe; the crawler rechecks later. Any other 403 (a WAF or block
+// page) is an ordinary failure.
+var ErrAuthorizationPending = errors.New("recipe: api authorisation pending")
+
+// authorizationMarkers are phrases API providers use in a 403 body when the
+// credential is the problem. ReliefWeb answers an unapproved appname with
+// "You are not using an approved appname".
+var authorizationMarkers = []string{
+	"approved appname", "appname", "api key", "api_key", "apikey", "access key",
+	"invalid key", "invalid token", "access token",
+}
+
+// authorizationPending reports whether an api response refuses the
+// recipe's credential (see ErrAuthorizationPending).
+func authorizationPending(status int, body []byte) bool {
+	switch status {
+	case http.StatusUnauthorized:
+		return true
+	case http.StatusForbidden:
+		b := strings.ToLower(string(body[:min(len(body), 4096)]))
+		for _, m := range authorizationMarkers {
+			if strings.Contains(b, m) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // effectiveMaxPages applies the default and the safety ceiling to a
 // recipe's max_pages.
@@ -161,6 +202,9 @@ func (e *Executor) apiPage(ctx context.Context, src domain.Source, pageURL, tena
 	raw, status, err = e.fetch(ctx, pageURL)
 	if err != nil {
 		return nil, raw, status, nil, err
+	}
+	if authorizationPending(status, raw) {
+		return nil, raw, status, nil, fmt.Errorf("%w: api page %s returned status %d", ErrAuthorizationPending, pageURL, status)
 	}
 	if status < 200 || status >= 300 {
 		return nil, raw, status, nil, fmt.Errorf("api page %s returned status %d", pageURL, status)
@@ -457,24 +501,44 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 		e.sitemapURLs = urls
 		e.sitemapLoaded = true
 	}
+	// The position is the absolute index into the URL list (page*batch +
+	// detail). A later slice re-reads the sitemap, which may have gained
+	// URLs at the top (newest first), so it resumes after the last URL it
+	// finished (st.url) when that URL is still listed, and falls back to
+	// the index otherwise.
 	start := st.page*sitemapBatch + st.detail
+	if st.url != "" {
+		if idx := indexOf(e.sitemapURLs, st.url); idx >= 0 {
+			start = idx + 1
+		} else {
+			// The last URL finished is gone from the sitemap: the saved
+			// position may now skip or repeat URLs, so the pass cannot
+			// vouch for the whole board.
+			e.markTruncated(TruncatedSitemapChanged)
+		}
+	}
+	at := func(pos int) PageState {
+		ps := PageState{page: pos / sitemapBatch, detail: pos % sitemapBatch}
+		if pos > 0 && pos <= len(e.sitemapURLs) {
+			ps.url = e.sitemapURLs[pos-1]
+		}
+		return ps
+	}
 	if start >= len(e.sitemapURLs) {
 		return nil, nil, 200, PageState{}, true, nil
 	}
-	end := min(st.page*sitemapBatch+sitemapBatch, len(e.sitemapURLs))
+	end := min(start+sitemapBatch, len(e.sitemapURLs))
 
 	var items []domain.ExternalOpportunity
 	for k, u := range e.sitemapURLs[start:end] {
 		if k > 0 && e.pastDeadline() {
 			// The slice is over: deliver what we have; the next slice
-			// resumes at the first URL of the batch not yet fetched.
-			cut := st
-			cut.detail = st.detail + k
-			return items, nil, 200, cut, false, nil
+			// resumes after the last URL fetched.
+			return items, nil, 200, at(start + k), false, nil
 		}
 		body, status, ferr := e.fetch(ctx, u)
 		if isRateLimited(status) {
-			return items, nil, status, st, false, fmt.Errorf("%w: %s", ErrRateLimited, u)
+			return items, nil, status, at(start + k), false, fmt.Errorf("%w: %s", ErrRateLimited, u)
 		}
 		if ferr != nil || status < 200 || status >= 300 {
 			e.markTruncated(TruncatedDetailFetch)
@@ -488,20 +552,29 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 			items = append(items, opp)
 		}
 	}
-	nextPage := st.page + 1
 	maxPages := e.recipe.List.Pagination.MaxPages
 	if maxPages <= 0 {
 		maxPages = MaxPagesCeiling
 	}
 	maxPages = min(maxPages, MaxPagesCeiling)
+	next := at(end)
 	if end >= len(e.sitemapURLs) {
-		return items, nil, 200, PageState{page: nextPage}, true, nil
+		return items, nil, 200, next, true, nil
 	}
-	if nextPage >= maxPages {
+	if end >= maxPages*sitemapBatch {
 		e.markTruncated(TruncatedMaxPages)
-		return items, nil, 200, PageState{page: nextPage}, true, nil
+		return items, nil, 200, next, true, nil
 	}
-	return items, nil, 200, PageState{page: nextPage}, false, nil
+	return items, nil, 200, next, false, nil
+}
+
+func indexOf(xs []string, s string) int {
+	for i, x := range xs {
+		if x == s {
+			return i
+		}
+	}
+	return -1
 }
 
 // loadSitemapURLs fetches the sitemap (or sitemap index, recursing one
@@ -526,16 +599,43 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	// One level of sitemap-index recursion: a <loc> that is itself a
 	// sitemap (.xml/.xml.gz, or contains "sitemap") is fetched and its
 	// <loc>s collected; everything else is a candidate job URL.
+	var firstErr error
+	// failed records a sitemap fetch failure. An unreadable robots.txt ends
+	// the crawl; the host is closed only when every root sitemap is
+	// disallowed or forbidden; a closed root among others, or a closed
+	// sub-sitemap, is skipped and only truncates the pass.
+	closedRoots := 0
+	var closedErr error
+	failed := func(err error, root bool) error {
+		e.markTruncated(TruncatedSitemapFetch)
+		if firstErr == nil {
+			firstErr = err
+		}
+		if errors.Is(err, robots.ErrUnreachable) {
+			return err
+		}
+		if root && hostClosed(err) {
+			closedRoots++
+			if closedErr == nil {
+				closedErr = err
+			}
+		}
+		return nil
+	}
 	for _, root := range roots {
-		locs, ok := e.fetchLocs(ctx, root)
-		if !ok {
-			e.markTruncated(TruncatedSitemapFetch)
+		locs, err := e.fetchLocs(ctx, root)
+		if err != nil {
+			if herr := failed(err, true); herr != nil {
+				return nil, herr
+			}
 		}
 		for _, loc := range locs {
 			if isSitemapURL(loc) {
-				subs, subOK := e.fetchLocs(ctx, loc)
-				if !subOK {
-					e.markTruncated(TruncatedSitemapFetch)
+				subs, err := e.fetchLocs(ctx, loc)
+				if err != nil {
+					if herr := failed(err, false); herr != nil {
+						return nil, herr
+					}
 				}
 				for _, sub := range subs {
 					add(sub)
@@ -545,10 +645,30 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 			add(loc)
 		}
 	}
+	// The host is closed only when every root is.
+	if closedRoots > 0 && closedRoots == len(roots) {
+		return nil, fmt.Errorf("sitemap: every root sitemap: %w", closedErr)
+	}
 	if len(out) == 0 {
+		if firstErr != nil {
+			return nil, fmt.Errorf("sitemap: no job URLs matching %q under %v: %w", pat, roots, firstErr)
+		}
 		return nil, fmt.Errorf("sitemap: no job URLs matching %q under %v", pat, roots)
 	}
 	return out, nil
+}
+
+// pageClosed reports whether err is one page closed to the crawler by
+// robots.txt or the site's terms (not an unreadable robots.txt).
+func pageClosed(err error) bool {
+	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, crawlpolicy.ErrTermsForbidden)
+}
+
+// hostClosed reports whether err closes the whole host to the crawler:
+// robots.txt disallows or cannot be read, or the site's terms forbid it.
+func hostClosed(err error) bool {
+	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, robots.ErrUnreachable) ||
+		errors.Is(err, crawlpolicy.ErrTermsForbidden)
 }
 
 func (e *Executor) sitemapRoots(ctx context.Context, src domain.Source) []string {
@@ -576,12 +696,15 @@ func (e *Executor) sitemapRoots(ctx context.Context, src domain.Source) []string
 	return roots
 }
 
-// fetchLocs fetches a sitemap (gunzipping .gz) and returns its <loc> values;
-// ok is false when the sitemap could not be fetched.
-func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) (locs []string, ok bool) {
+// fetchLocs fetches a sitemap (gunzipping .gz) and returns its <loc>
+// values, or why it could not be fetched.
+func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) ([]string, error) {
 	body, status, err := e.fetch(ctx, sitemapURL)
-	if err != nil || status != 200 || len(body) == 0 {
-		return nil, false
+	if err != nil {
+		return nil, fmt.Errorf("sitemap %s: %w", sitemapURL, err)
+	}
+	if status != 200 || len(body) == 0 {
+		return nil, fmt.Errorf("sitemap %s: status %d", sitemapURL, status)
 	}
 	if strings.HasSuffix(sitemapURL, ".gz") {
 		if zr, zerr := gzip.NewReader(bytes.NewReader(body)); zerr == nil {
@@ -595,7 +718,7 @@ func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) (locs []str
 	for _, m := range locRe.FindAllStringSubmatch(string(body), -1) {
 		out = append(out, strings.TrimSpace(html.UnescapeString(m[1])))
 	}
-	return out, true
+	return out, nil
 }
 
 var locRe = regexp.MustCompile(`(?s)<loc>\s*(.*?)\s*</loc>`)
@@ -715,6 +838,12 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 		return nil, nil, 0, PageState{}, true, err
 	}
 	items, raw, status, root, err := e.apiPage(ctx, src, pageURL, "")
+	if err != nil && pg > first && pageClosed(err) {
+		// A later page robots.txt or terms close ends the pass there: the
+		// pass is truncated, the source is not closed.
+		e.markTruncated(TruncatedPageClosed)
+		return nil, raw, status, PageState{}, true, nil
+	}
 	if err != nil {
 		// A 429 that survived the HTTP client's retries: end the slice with
 		// an error so the run is retried later from this page. Ending
@@ -784,6 +913,10 @@ func (e *Executor) htmlPaged(ctx context.Context, src domain.Source, st PageStat
 	}
 	res, err := e.htmlPage(ctx, src, listURL, st.fp, st.detail, st.detailFP)
 	items, raw, status, listPC, fp := res.items, res.raw, res.status, res.listPC, res.fp
+	if err != nil && pg > 1 && pageClosed(err) {
+		e.markTruncated(TruncatedPageClosed)
+		return nil, raw, status, PageState{}, true, nil
+	}
 	if err != nil {
 		if errors.Is(err, ErrRateLimited) {
 			return nil, raw, status, PageState{}, false, err

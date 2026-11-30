@@ -19,6 +19,128 @@ Contract for adding coverage:
 
 LLM is for **recipe generation** (optional ops path), not for live job inventing.
 
+## Politeness and honesty
+
+The crawler takes no shortcuts round a site's signals:
+
+- **Identity.** Every request sends only the crawler's own User-Agent
+  (`USER_AGENT`, `opportunities-bot/2.0 (+https://stawicv.com)`). There is
+  no browser emulation, no headless browser and no unblocker or proxy
+  fallback. A site that blocks the honest bot is not crawled.
+- **robots.txt.** Every crawler, frontier-worker and admin fetch checks the
+  host's robots.txt first (`pkg/robots`: RFC 9309 groups, `*` and `$`,
+  path plus query), cached per host for 24h (`CRAWL_RESPECT_ROBOTS`,
+  default on). robots.txt itself is fetched paced on the host limiter.
+- **Terms.** Boards whose terms forbid automated collection are refused at
+  the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman and
+  BrighterMonday, every domain), and their seeds insert paused.
+- **Pacing.** One request per host per `CRAWL_HOST_INTERVAL` (1s), raised
+  per recipe with `delay_ms` (ReliefWeb 2s).
+- **robots.txt exemptions.** None. A narrow exemption for ReliefWeb's API
+  (`api.reliefweb.int`, only with the approved `appname=stawicv`) was
+  approved by the owner on 2026-11-30 but is not implemented: the change
+  was refused by the coding agent's permission check and waits on an
+  explicit permission grant. Until then the ReliefWeb sources wait as
+  `robots_disallowed`.
+
+### Waiting and failing sources
+
+| State (error code) | Cause | Effect |
+|---|---|---|
+| `authorization_pending` | API answers 401/403 (key or appname not approved) | no health decay or needs_tuning; rechecked every 6h |
+| `robots_disallowed` | robots.txt closes the URLs | same as above |
+| `terms_forbidden` | the board's terms forbid crawling | same as above |
+| `robots_unreachable` | robots.txt answers 5xx/429 or does not answer | a failure: health decays, degrade after 5 |
+
+Every crawl that is not a success (a wait or a failure) adds to the
+source's `unproductive_runs`, once per page-completed event (keyed by the
+event id in `unproductive_event`, so a redelivery after a failed write does
+not count it again; the `crawler-events` consumer redelivers up to
+`consumer_max_deliver=10` times and has no dead-letter queue); a success
+resets it. The waiting state
+(`waiting_state`, `waiting_since`) always describes the latest crawl: any
+other outcome (failure, tuning, success) ends it, any operator status
+change (pause, resume, stop, start) clears it, and entering a waiting state
+from any other starts its clock afresh. A waiting source is rechecked no
+sooner than 6h later, and Trustage schedules every source at least every
+12h; after 28 unproductive runs (one to two weeks at those cadences) it is
+demoted to `degraded` so it shows in health reporting. The demotion is
+logged at Info and no alert rule fires on it (ReliefWeb, waiting on its
+appname and robots.txt, sits in this state without paging anyone).
+
+`authorization_pending` is only a 401, or a 403 whose body names the
+credential (an appname, an API key or token: ReliefWeb's "You are not
+using an approved appname"); any other 403 (a WAF or block page, a bare
+"unauthorized") is an ordinary failure.
+
+`last_seen_at` (the sitemap lastmod cutoff) only moves after a finished,
+untruncated pass that saw listings (`pass_ended` on the page-completed
+event), never mid-run, after a failure or after an empty pass.
+
+**Closed sources are parked, never taken down automatically.** An active or
+degraded source in `robots_disallowed` or `terms_forbidden` for longer than
+`RETENTION_EXPIRE_CLOSED_GRACE` (default 14 days), whose latest crawl run in
+the last 48h ended in that same state, is parked by the worker's expiry
+sweep: a row in `closed_source_parks` records the waiting state and how many
+listings a takedown would hide. Nothing is hidden. An operator reviews it
+and releases it (`jobqueue.Store.ReleaseClosedSource`, to be wired into the
+admin Operations page next to the parked-expiry release), which takes down
+the listings last seen before the wait began. A release that hides nothing
+because another replica holds the source's sweep lock (`ErrReleaseBusy`), or
+because more than 10,000 listings would go (`ErrReleaseTooLarge`), fails and
+leaves the park open; two concurrent releases record only one. A stale wait (no recent closed
+run, e.g. after a pause or an outage) neither parks nor ages out a source.
+Paused and disabled sources are never considered.
+
+**What a complete pass means.** Reconcile is enforced: a pass reported
+complete takes down every listing it did not see, so a connector reports
+complete only when it saw the whole board. In the sitemap connector a
+detail page that answers 404 or 410 is a takedown; any other unproductive
+detail page (401, 403, 429, 5xx, a transport error, robots.txt, or a 200
+without a usable JobPosting) truncates the pass (`detail_fetch`). Workday
+never vouches for a whole board.
+
+**Sitemaps.** robots.txt that cannot be read closes the host; otherwise a
+host is closed only when every root sitemap is disallowed or forbidden. A
+closed root among others, a closed leaf or sub-sitemap, or a closed later
+page of an API, HTML or Workday listing is skipped and truncates the pass.
+The sitemap connector reads one leaf per page and names it by URL in its
+cursor, with the chain of nested indexes that led to it, so a resumed slice
+re-expands nested indexes and finds its leaf even when the index changed (a
+vanished leaf, or a last URL no longer listed, truncates the pass). The
+cursor also records what was listed ahead of its leaf, level by level along
+that chain (a fingerprint, and a short hash per entry up to 512 entries): a
+leaf inserted or moved ahead of the cursor would never be read by the pass,
+so it truncates the pass (`sitemap_changed`); a leaf already read dropping
+out does not. A cursor saved without that record truncates on resume.
+When robots.txt refuses every job page a slice tried, the sitemap and
+Workday connectors end the run in the `robots_disallowed` wait. A pass
+that skipped entries by lastmod is recorded on its crawl run
+(`crawl_runs.filtered`), whatever its truncation.
+
+**Frontier.** A URL whose source is paused or stopped, that robots.txt or
+terms close, or whose host's robots.txt cannot be read, is deferred (back
+to pending later, no attempt spent). Complete, Fail and Defer act only
+under the exact claim Dequeue returned (worker and claim time), so a
+worker whose lease was reaped cannot finish a newer claim, even its own.
+A completed or failed fetch resets the deferral count. A URL deferred more than 28 times in a row is
+dropped and counted as a silent loss (`frontier_deferred_too_often`).
+
+**MaxAge and incremental sources.** A source with any crawl run in the
+MaxAge window that skipped entries by lastmod (`crawl_runs.filtered`) is
+exempt from the 30-day MaxAge rule: its unchanged listings are not re-read,
+so their `last_seen_at` does not move although they are still listed.
+Nor does MaxAge apply while a source has any `waiting_state` (a closed
+source in its grace period, or `authorization_pending`): its crawls observe
+nothing, so every listing would age out.
+
+**robots.txt groups** match the crawler's product token
+(`opportunities-bot`), not any substring of the User-Agent.
+
+**Redirects and identity.** Every redirect hop is checked against the terms
+deny list, and callers (recipes, connectors) cannot set `User-Agent` or
+`Sec-*` headers: the client drops them and `Recipe.Validate` rejects them.
+
 ## Engines only (code)
 
 | Engine type | Go role |

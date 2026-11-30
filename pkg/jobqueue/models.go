@@ -3,6 +3,8 @@ package jobqueue
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // SmokeTestSourceID is the designated source of synthetic listings that
@@ -202,3 +204,27 @@ type CatalogCommandRecord struct {
 }
 
 func (CatalogCommandRecord) TableName() string { return "catalog_commands" }
+
+// ClosedSourceParkRecord is a source the expiry sweep parked because
+// robots.txt or its terms have closed it to the crawler past the grace
+// period (see ExpiryPolicy.ClosedGrace). Nothing of the source is hidden
+// automatically: an operator reviews it and releases it (ReleaseClosedSource)
+// or lets it be. One row per source; the sweep refreshes the counts.
+type ClosedSourceParkRecord struct {
+	domain.BaseModel `gorm:"embedded"`
+	SourceID         string    `gorm:"type:varchar(20);not null;uniqueIndex"`
+	WaitingState     string    `gorm:"type:varchar(32);not null"`
+	WaitingSince     time.Time `gorm:"type:timestamptz;not null"`
+	// Active and WouldHide: the source's active listings, and how many a
+	// release would hide (last seen before WaitingSince, carried by no
+	// other source).
+	Active     int64      `gorm:"not null;default:0"`
+	WouldHide  int64      `gorm:"not null;default:0"`
+	ParkedAt   time.Time  `gorm:"type:timestamptz;not null;default:now()"`
+	ReleasedAt *time.Time `gorm:"type:timestamptz"`
+	ReleasedBy string     `gorm:"type:varchar(64);not null;default:''"`
+	// Released is how many listings the release hid.
+	Released int64 `gorm:"not null;default:0"`
+}
+
+func (ClosedSourceParkRecord) TableName() string { return "closed_source_parks" }

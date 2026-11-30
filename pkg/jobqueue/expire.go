@@ -50,6 +50,17 @@ type ExpiryPolicy struct {
 	// would otherwise bleed a slice per sweep without tripping the
 	// breaker. Zero disables the rule.
 	MaxAge time.Duration
+	// ClosedGrace: a source robots.txt or its terms have closed to the
+	// crawler (sources.waiting_state robots_disallowed or terms_forbidden)
+	// for this long, and whose latest crawl run in the last ClosedRecentRun
+	// had that same outcome, is parked: recorded in closed_source_parks
+	// with what a takedown would hide. Nothing is hidden automatically; an
+	// operator releases it (ReleaseClosedSource). Only an active or
+	// degraded source is considered. Zero disables the rule.
+	ClosedGrace time.Duration
+	// ClosedRecentRun is how recent the closed crawl run must be (default
+	// 48h): a stale wait (a pause, an outage) never parks a source.
+	ClosedRecentRun time.Duration
 	// MaxTotal caps the listings hidden by one sweep across all sources
 	// (on top of the per-source limits). When the next source would
 	// exceed it the sweep stops, logs an error and leaves the rest to the
@@ -70,6 +81,7 @@ type ExpiryPolicy struct {
 func DefaultExpiryPolicy() ExpiryPolicy {
 	return ExpiryPolicy{
 		Mode: ReconcileEnforce, MinAge: 7 * 24 * time.Hour, MissedRuns: 2, MaxAge: 30 * 24 * time.Hour,
+		ClosedGrace: 14 * 24 * time.Hour,
 		MaxFraction: 0.3, MaxRows: 500, MinRows: 5, MaxTotal: 1000,
 	}
 }
@@ -90,6 +102,12 @@ func (p ExpiryPolicy) withDefaults() ExpiryPolicy {
 	}
 	if p.MaxAge > 0 && p.MaxAge < p.MinAge {
 		p.MaxAge = p.MinAge
+	}
+	if p.ClosedGrace < 0 {
+		p.ClosedGrace = 0
+	}
+	if p.ClosedRecentRun <= 0 {
+		p.ClosedRecentRun = 48 * time.Hour
 	}
 	if p.MaxFraction <= 0 {
 		p.MaxFraction = d.MaxFraction
@@ -127,6 +145,9 @@ type SourceExpiry struct {
 	// Deferred: hiding this source's listings would have taken the sweep
 	// over MaxTotal; they wait for the next sweep.
 	Deferred bool
+	// Closed: the source is closed to the crawler past the grace period; it
+	// was parked for an operator (closed_source_parks), nothing hidden.
+	Closed bool
 }
 
 // ExpireStale runs one retention expiry sweep at now: for every source with
@@ -163,12 +184,21 @@ func (s *Store) ExpireStale(ctx context.Context, p ExpiryPolicy, now time.Time) 
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		threshold, err := s.expiryThreshold(ctx, sourceID, p, now)
+		threshold, closed, err := s.expiryThreshold(ctx, sourceID, p, now)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		if threshold.IsZero() {
+			continue
+		}
+		if closed {
+			res, err := s.parkClosedSource(ctx, sourceID, threshold, now)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			out = append(out, res)
 			continue
 		}
 		res, err := s.expireSource(ctx, sourceID, threshold, p, int64(p.MaxTotal)-total)
@@ -192,47 +222,239 @@ func (s *Store) ExpireStale(ctx context.Context, p ExpiryPolicy, now time.Time) 
 // gone: the later of the crawl-history rule (unseen for MinAge and since the
 // start of the MissedRuns-th latest completed run that observed listings)
 // and the MaxAge rule. Zero means nothing of the source qualifies.
-func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPolicy, now time.Time) (time.Time, error) {
+func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPolicy, now time.Time) (time.Time, bool, error) {
 	var src []struct {
 		FrontierEnabled     bool
 		Status              string
 		NeedsTuning         bool
 		ConsecutiveFailures int
+		WaitingSince        *time.Time
+		WaitingState        string
 	}
-	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT frontier_enabled, status, needs_tuning, consecutive_failures
-		FROM sources WHERE id = ?`, sourceID).Scan(&src).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read source %s: %w", sourceID, err)
+	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT frontier_enabled, status, needs_tuning, consecutive_failures,
+		waiting_since, waiting_state FROM sources WHERE id = ?`, sourceID).Scan(&src).Error; err != nil {
+		return time.Time{}, false, fmt.Errorf("read source %s: %w", sourceID, err)
+	}
+	// A source closed to the crawler (robots.txt, terms) past the grace
+	// period: its listings can no longer be refreshed, so the ones last
+	// seen before the wait began go.
+	if len(src) == 1 && closedPastGrace(src[0].Status, src[0].WaitingState, src[0].WaitingSince, p.ClosedGrace, now) {
+		recent, err := s.latestRunHadOutcome(ctx, sourceID, src[0].WaitingState, now.Add(-p.ClosedRecentRun))
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		if recent {
+			return *src[0].WaitingSince, true, nil
+		}
+		// A stale wait (no recent closed run): neither parked nor aged out.
+		return time.Time{}, false, nil
 	}
 	var hard time.Time
 	// MaxAge is a rolling window: only a healthy source ages out by it (see
 	// ExpiryPolicy.MaxAge). An unknown source has nothing vouching for it.
-	if p.MaxAge > 0 && len(src) == 1 && sourceHealthy(src[0].Status, src[0].NeedsTuning, src[0].ConsecutiveFailures) {
-		hard = now.Add(-p.MaxAge)
+	// Nor does a source crawled incrementally (any run within the MaxAge
+	// window skipped entries by sitemap lastmod, crawl_runs.filtered): its
+	// passes re-read only changed entries, so a live, unchanged listing is
+	// not re-observed and would age out although it is still listed.
+	// Nor does a source the crawler is waiting on (any waiting_state: a
+	// closed source still in its grace period, or authorization_pending):
+	// its crawls observe nothing, so every listing would age out.
+	if p.MaxAge > 0 && len(src) == 1 && src[0].WaitingState == "" &&
+		sourceHealthy(src[0].Status, src[0].NeedsTuning, src[0].ConsecutiveFailures) {
+		incremental, err := s.recentRunFiltered(ctx, sourceID, now.Add(-p.MaxAge))
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		if !incremental {
+			hard = now.Add(-p.MaxAge)
+		}
 	}
 	// A frontier source re-fetches no listing it already knows, so its
 	// last_seen_at says nothing about the board; an unknown source has no
 	// crawl history to go on. Only the MaxAge rule applies to either.
 	if len(src) == 0 || src[0].FrontierEnabled {
-		return hard, nil
+		return hard, false, nil
 	}
 	var starts []time.Time
 	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT started_at FROM crawl_runs
 		WHERE source_id = ? AND status = 'completed' AND jobs_found > 0 AND truncated = ''
 		ORDER BY started_at DESC OFFSET ? LIMIT 1`, sourceID, p.MissedRuns-1).Scan(&starts).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read crawl history of source %s: %w", sourceID, err)
+		return time.Time{}, false, fmt.Errorf("read crawl history of source %s: %w", sourceID, err)
 	}
 	if len(starts) == 0 {
-		return hard, nil
+		return hard, false, nil
 	}
 	soft := now.Add(-p.MinAge)
 	if starts[0].Before(soft) {
 		soft = starts[0]
 	}
 	if soft.After(hard) {
-		return soft, nil
+		return soft, false, nil
 	}
-	return hard, nil
+	return hard, false, nil
 }
+
+// recentRunFiltered reports whether any of the source's crawl runs started
+// since since skipped entries unchanged since the last crawl
+// (crawl_runs.filtered), whatever the run's truncation reason.
+func (s *Store) recentRunFiltered(ctx context.Context, sourceID string, since time.Time) (bool, error) {
+	var n []int64
+	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT count(*) FROM crawl_runs
+		WHERE source_id = ? AND filtered AND started_at >= ?`, sourceID, since).Scan(&n).Error; err != nil {
+		return false, fmt.Errorf("read crawl runs of source %s: %w", sourceID, err)
+	}
+	return len(n) == 1 && n[0] > 0, nil
+}
+
+// closedPastGrace: an active or degraded source that robots.txt or its
+// terms have closed to the crawler for at least grace (see
+// ExpiryPolicy.ClosedGrace).
+func closedPastGrace(status, state string, since *time.Time, grace time.Duration, now time.Time) bool {
+	if grace <= 0 || since == nil {
+		return false
+	}
+	if status != string(domain.SourceActive) && status != string(domain.SourceDegraded) {
+		return false
+	}
+	if state != "robots_disallowed" && state != "terms_forbidden" {
+		return false
+	}
+	return now.Sub(*since) >= grace
+}
+
+// latestRunHadOutcome reports whether the source's latest crawl run that
+// started after since ended in outcome (a waiting run completes with its
+// state as the truncation reason).
+func (s *Store) latestRunHadOutcome(ctx context.Context, sourceID, outcome string, since time.Time) (bool, error) {
+	var truncated []string
+	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT truncated FROM crawl_runs
+		WHERE source_id = ? AND started_at >= ? AND status IN ('completed','failed')
+		ORDER BY started_at DESC LIMIT 1`, sourceID, since).Scan(&truncated).Error; err != nil {
+		return false, fmt.Errorf("read latest crawl run of source %s: %w", sourceID, err)
+	}
+	return len(truncated) == 1 && truncated[0] == outcome, nil
+}
+
+// parkClosedSource records (or refreshes) the park of a closed source with
+// what a takedown would hide; it hides nothing.
+func (s *Store) parkClosedSource(ctx context.Context, sourceID string, waitingSince, now time.Time) (SourceExpiry, error) {
+	res := SourceExpiry{SourceID: sourceID, StaleBefore: waitingSince, Parked: true, Closed: true}
+	active, wouldHide, err := measureStaleLineage(s.product()(ctx, true).WithContext(ctx), sourceID, waitingSince)
+	if err != nil {
+		return res, fmt.Errorf("measure closed source %s: %w", sourceID, err)
+	}
+	res.Active, res.WouldExpire = active, wouldHide
+	var state []string
+	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT waiting_state FROM sources WHERE id = ?`, sourceID).
+		Scan(&state).Error; err != nil || len(state) != 1 {
+		return res, fmt.Errorf("read waiting state of source %s: %v", sourceID, err)
+	}
+	if err := s.db(ctx, false).WithContext(ctx).Exec(`INSERT INTO closed_source_parks
+		(id, source_id, waiting_state, waiting_since, active, would_hide, parked_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (source_id) DO UPDATE SET waiting_state = EXCLUDED.waiting_state,
+			waiting_since = EXCLUDED.waiting_since, active = EXCLUDED.active, would_hide = EXCLUDED.would_hide,
+			updated_at = EXCLUDED.updated_at,
+			parked_at = CASE WHEN closed_source_parks.released_at IS NOT NULL
+				OR closed_source_parks.waiting_since <> EXCLUDED.waiting_since
+				THEN EXCLUDED.parked_at ELSE closed_source_parks.parked_at END,
+			released_at = CASE WHEN closed_source_parks.waiting_since <> EXCLUDED.waiting_since
+				THEN NULL ELSE closed_source_parks.released_at END`,
+		util.IDString(), sourceID, state[0], waitingSince, active, wouldHide, now, now, now).Error; err != nil {
+		return res, fmt.Errorf("park closed source %s: %w", sourceID, err)
+	}
+	if wouldHide > 0 {
+		util.Log(ctx).WithField("source_id", sourceID).WithField("waiting_state", state[0]).
+			WithField("would_hide", wouldHide).WithField("active_listings", active).
+			Info("catalog expiry: closed source parked for operator review; nothing hidden")
+	}
+	return res, nil
+}
+
+// ClosedSourcePark is one parked closed source.
+type ClosedSourcePark = ClosedSourceParkRecord
+
+// ListClosedSourceParks returns the parked closed sources not yet released.
+func (s *Store) ListClosedSourceParks(ctx context.Context) ([]ClosedSourcePark, error) {
+	var out []ClosedSourcePark
+	if err := s.db(ctx, true).WithContext(ctx).Where("released_at IS NULL").Order("would_hide DESC, source_id").
+		Find(&out).Error; err != nil {
+		return nil, fmt.Errorf("list closed source parks: %w", err)
+	}
+	return out, nil
+}
+
+// closedReleaseCeiling bounds one operator release of a closed source.
+const closedReleaseCeiling = 10000
+
+// ReleaseClosedSource takes down, at an operator's request, the listings of
+// a parked closed source last seen before its wait began (up to
+// closedReleaseCeiling; the fraction breaker does not apply, the whole board
+// is expected to go). It refuses a source that is not parked, or whose
+// latest crawl is no longer closed (the park is stale).
+func (s *Store) ReleaseClosedSource(ctx context.Context, sourceID, operator string, p ExpiryPolicy, now time.Time) (SourceExpiry, error) {
+	if s == nil || s.db == nil {
+		return SourceExpiry{}, errors.New("jobqueue: database is not configured")
+	}
+	p = p.withDefaults()
+	var park []ClosedSourcePark
+	if err := s.db(ctx, true).WithContext(ctx).Where("source_id = ? AND released_at IS NULL", sourceID).
+		Find(&park).Error; err != nil {
+		return SourceExpiry{}, fmt.Errorf("read park of source %s: %w", sourceID, err)
+	}
+	if len(park) == 0 {
+		return SourceExpiry{}, fmt.Errorf("release closed source %s: %w", sourceID, ErrNotParked)
+	}
+	threshold, closed, err := s.expiryThreshold(ctx, sourceID, p, now.UTC())
+	if err != nil {
+		return SourceExpiry{}, err
+	}
+	if !closed {
+		return SourceExpiry{}, fmt.Errorf("release closed source %s: %w", sourceID, ErrParkStale)
+	}
+	sp := p
+	sp.Mode = ReconcileEnforce
+	sp.MaxFraction, sp.MinRows, sp.MaxRows = 1, closedReleaseCeiling, closedReleaseCeiling
+	res, err := s.expireSource(ctx, sourceID, threshold, sp, closedReleaseCeiling)
+	if err != nil {
+		return res, err
+	}
+	// The park stays open unless the sweep actually ran: another replica
+	// holding the sweep lock, or a board over the ceiling, hid nothing.
+	switch {
+	case res.Skipped:
+		return res, fmt.Errorf("release closed source %s: %w", sourceID, ErrReleaseBusy)
+	case res.Parked || res.Deferred:
+		return res, fmt.Errorf("release closed source %s (%d listings, ceiling %d): %w",
+			sourceID, res.WouldExpire, closedReleaseCeiling, ErrReleaseTooLarge)
+	}
+	upd := s.db(ctx, false).WithContext(ctx).Exec(`UPDATE closed_source_parks
+		SET released_at = ?, released_by = ?, released = ?, updated_at = ? WHERE source_id = ? AND released_at IS NULL`,
+		now.UTC(), operator, res.Expired, now.UTC(), sourceID)
+	if upd.Error != nil {
+		return res, fmt.Errorf("record release of source %s: %w", sourceID, upd.Error)
+	}
+	if upd.RowsAffected == 0 {
+		// Another operator released it meanwhile; their release stands.
+		return res, fmt.Errorf("record release of source %s: %w", sourceID, ErrNotParked)
+	}
+	util.Log(ctx).WithField("source_id", sourceID).WithField("operator", operator).WithField("expired", res.Expired).
+		Warn("catalog expiry: operator released a closed source; its listings were taken down")
+	return res, nil
+}
+
+var (
+	// ErrNotParked: the source has no unreleased closed-source park.
+	ErrNotParked = errors.New("jobqueue: source is not parked as closed")
+	// ErrParkStale: the source's latest crawl is no longer closed.
+	ErrParkStale = errors.New("jobqueue: source is no longer closed; the park is stale")
+	// ErrReleaseBusy: another replica held the source's sweep lock; nothing
+	// was hidden and the park stays open. Retry.
+	ErrReleaseBusy = errors.New("jobqueue: source sweep is running elsewhere; nothing was released")
+	// ErrReleaseTooLarge: the source has more stale listings than one
+	// release takes down; nothing was hidden and the park stays open.
+	ErrReleaseTooLarge = errors.New("jobqueue: closed source is over the release ceiling; nothing was released")
+)
 
 // sourceHealthy: a source whose crawls can be trusted to refresh its listings.
 func sourceHealthy(status string, needsTuning bool, consecutiveFailures int) bool {

@@ -18,6 +18,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/recipeconn"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
@@ -27,6 +28,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
@@ -56,6 +58,9 @@ type CrawlRunStore interface {
 	Progress(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration) error
 	Yield(ctx context.Context, id, owner string, failed bool, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration, dFound, dEmitted, dRejected int) error
 	Complete(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, dFound, dEmitted, dRejected int, truncated string) error
+	// MarkFiltered records that the run skipped entries unchanged since the
+	// last crawl (crawl_runs.filtered).
+	MarkFiltered(ctx context.Context, id, owner string) error
 	Fail(ctx context.Context, id, owner, code, message string, dFound, dEmitted, dRejected int) error
 }
 
@@ -684,7 +689,18 @@ pages:
 
 	if e := iter.Err(); e != nil {
 		iterErr = e
-		log.WithError(e).Warn("crawl.request: iterator failed")
+	}
+	// A source that is waiting on its provider (an API key or appname not
+	// yet authorised) or that robots.txt closes to the crawler is not
+	// failing: the run ends cleanly, health is untouched and the source is
+	// rechecked later (page-completed handler).
+	waitCode := waitingCode(iterErr)
+	switch {
+	case waitCode != "":
+		log.WithField("state", waitCode).WithField("recheck_after", SourceWaitRecheck.String()).
+			Info("crawl.request: source waiting; rechecking later")
+	case iterErr != nil:
+		log.WithError(iterErr).Warn("crawl.request: iterator failed")
 	}
 
 	// Finalize the run. Three outcomes:
@@ -696,11 +712,18 @@ pages:
 	//   - exhausted: the iterator reached the end — complete the run, freeing
 	//     the source for a fresh pass on its next scheduled tick.
 	//   - lease lost: another worker owns the run now; leave it alone.
+	passEnded := false
 	if run != nil && h.deps.RunRepo != nil {
 		owner := sliceOwner
 		switch {
 		case leaseLost:
 			log.WithField("run_id", run.ID).Warn("crawl.request: run lease lost to another worker; abandoning this slice")
+		case waitCode != "":
+			// Nothing to resume and nothing to retry soon: complete the run
+			// so the watchdog does not re-drive it every lease cycle.
+			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected, waitCode); e != nil {
+				log.WithError(e).Warn("crawl.request: run Complete (waiting source) failed")
+			}
 		case iterErr != nil:
 			stuckMax := h.deps.RunStuckMaxAttempts
 			// run.Attempt was read at claim time; a persisted page has
@@ -724,6 +747,7 @@ pages:
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
 			complete, reason := connectors.Completeness(iter)
+			passEnded = complete || reason == connectors.Incremental
 			truncated := ""
 			if !complete {
 				if truncated = reason; truncated == "" {
@@ -734,6 +758,11 @@ pages:
 				// a connector that cannot tell).
 				log.WithField("run_id", run.ID).WithField("truncated", reason).
 					Info("crawl.request: run completed without a full pass of the board")
+			}
+			if connectors.Filtered(iter) {
+				if e := h.deps.RunRepo.MarkFiltered(ctx, run.ID, owner); e != nil {
+					log.WithError(e).Warn("crawl.request: run MarkFiltered failed")
+				}
 			}
 			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected, truncated); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete failed")
@@ -752,16 +781,24 @@ pages:
 		JobsEmitted:  jobsEmitted,
 		JobsRejected: jobsRejected,
 		Cursor:       lastCursor,
+		PassEnded:    passEnded,
 	}
-	if iterErr != nil {
-		completed.ErrorCode = "iterator_failed"
+	switch {
+	case waitCode != "":
+		completed.ErrorCode = waitCode
+		completed.ErrorMessage = iterErr.Error()
+	case iterErr != nil:
+		completed.ErrorCode = failureCode(iterErr)
 		completed.ErrorMessage = iterErr.Error()
 	}
 	h.emitCompleted(ctx, completed)
 
-	if iterErr != nil {
+	switch {
+	case waitCode != "":
+		telemetry.RecordCrawlCompletion(waitCode)
+	case iterErr != nil:
 		telemetry.RecordCrawlCompletion("failure")
-	} else {
+	default:
 		telemetry.RecordCrawlCompletion("success")
 	}
 
@@ -771,7 +808,10 @@ pages:
 		errorMessage := ""
 		if iterErr != nil {
 			finalStatus = domain.CrawlFailed
-			errorCode = "iterator_failed"
+			errorCode = failureCode(iterErr)
+			if waitCode != "" {
+				errorCode = waitCode
+			}
 			errorMessage = iterErr.Error()
 		}
 		if finErr := h.deps.CrawlRepo.Finish(
@@ -949,4 +989,54 @@ func (h *CrawlRequestHandler) enqueueFrontier(
 		WithField("skipped", skipped).
 		Info("crawl.request: enqueued URLs into frontier")
 	return enqueued, skipped
+}
+
+// Error codes of a source that waits rather than fails.
+const (
+	// CodeAuthorizationPending: the provider refused the source's API key
+	// or appname (401/403), e.g. a ReliefWeb appname not approved yet.
+	CodeAuthorizationPending = "authorization_pending"
+	// CodeRobotsDisallowed: robots.txt closes the source to the crawler.
+	CodeRobotsDisallowed = "robots_disallowed"
+	// CodeTermsForbidden: the board's terms forbid automated collection.
+	CodeTermsForbidden = "terms_forbidden"
+)
+
+// CodeRobotsUnreachable is a failure, not a wait: robots.txt could not be
+// read (5xx, 429, network), so nothing was fetched. It takes the normal
+// failure path (health decay, failure count, degrade).
+const CodeRobotsUnreachable = "robots_unreachable"
+
+// SourceWaitRecheck is how soon a waiting source is crawled again.
+const SourceWaitRecheck = 6 * time.Hour
+
+// waitingCode classifies a crawl error as a waiting state ("" otherwise).
+func waitingCode(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, recipe.ErrAuthorizationPending):
+		return CodeAuthorizationPending
+	case errors.Is(err, crawlpolicy.ErrTermsForbidden):
+		return CodeTermsForbidden
+	case errors.Is(err, robots.ErrDisallowed):
+		return CodeRobotsDisallowed
+	}
+	return ""
+}
+
+func isWaitingCode(code string) bool {
+	switch code {
+	case CodeAuthorizationPending, CodeRobotsDisallowed, CodeTermsForbidden:
+		return true
+	}
+	return false
+}
+
+// failureCode is the error code of a failed (not waiting) crawl.
+func failureCode(err error) string {
+	if errors.Is(err, robots.ErrUnreachable) {
+		return CodeRobotsUnreachable
+	}
+	return "iterator_failed"
 }

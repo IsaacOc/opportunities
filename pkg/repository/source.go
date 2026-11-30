@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/freshness"
 )
@@ -71,11 +72,24 @@ func (r *SourceRepository) HardDelete(ctx context.Context, id string) error {
 // SaveVerificationReport persists the report and stamps LastVerifiedAt.
 // Status transitions (Verifying → Verified/Rejected) are caller-driven so
 // the verifier can compose the persisted state with auto-approve logic.
+//
+// A verification never changes a paused or disabled source's status (an
+// operator stop, or a board paused because its terms forbid crawling, is
+// not undone by a check), and a source on a terms-forbidden board is not
+// touched at all.
 func (r *SourceRepository) SaveVerificationReport(ctx context.Context, id string, report *domain.VerificationReport, status domain.SourceStatus, at time.Time) error {
+	src, err := r.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if src == nil || crawlpolicy.TermsForbidden(src.BaseURL) {
+		return nil
+	}
 	updates := map[string]any{
 		"verification_report": report,
 		"last_verified_at":    at,
-		"status":              gorm.Expr("CASE WHEN status = ? THEN status ELSE ? END", domain.SourceDisabled, status),
+		"status": gorm.Expr("CASE WHEN status IN (?, ?) THEN status ELSE ? END",
+			domain.SourceDisabled, domain.SourcePaused, status),
 	}
 	return r.updateColumns(ctx, id, updates)
 }
@@ -83,7 +97,25 @@ func (r *SourceRepository) SaveVerificationReport(ctx context.Context, id string
 // SetStatus is a narrow helper for lifecycle transitions that touch only
 // the status column.
 func (r *SourceRepository) SetStatus(ctx context.Context, id string, status domain.SourceStatus) error {
-	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).Update("status", status).Error
+	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
+		Updates(withWaitCleared(map[string]any{"status": status})).Error
+}
+
+// withWaitCleared adds the reset of the waiting state (waiting_since,
+// waiting_state) to a status change: a wait describes the crawls since the
+// source last changed state, so after a pause, resume, stop or start the
+// old wait (and its grace clock) never counts.
+func withWaitCleared(fields map[string]any) map[string]any {
+	fields["waiting_since"] = nil
+	fields["waiting_state"] = ""
+	return fields
+}
+
+// operatorStatus reports whether a transition into or out of st is an
+// operator decision (pause, stop) rather than the crawler's own health
+// bookkeeping (active and degraded).
+func operatorStatus(st domain.SourceStatus) bool {
+	return st != domain.SourceActive && st != domain.SourceDegraded
 }
 
 // TransitionStatus moves a source to `to` only if its current status is one
@@ -94,9 +126,21 @@ func (r *SourceRepository) TransitionStatus(ctx context.Context, id string, from
 	if len(from) == 0 {
 		return false, nil
 	}
+	fields := map[string]any{"status": to}
+	// Pausing, stopping or resuming clears the waiting state; the crawler's
+	// own active/degraded moves keep it.
+	clear := operatorStatus(to)
+	for _, f := range from {
+		if operatorStatus(f) {
+			clear = true
+		}
+	}
+	if clear {
+		fields = withWaitCleared(fields)
+	}
 	res := r.db(ctx, false).Model(&domain.Source{}).
 		Where("id = ? AND status IN ?", id, from).
-		Update("status", to)
+		Updates(fields)
 	return res.RowsAffected > 0, res.Error
 }
 
@@ -259,6 +303,37 @@ func (r *SourceRepository) UpdateNextCrawl(ctx context.Context, id string, nextC
 		}).Error
 }
 
+// ScheduleNextCrawl sets next_crawl_at and health_score without touching
+// last_seen_at, which feeds incremental crawls (sitemap lastmod cutoffs):
+// a run that observed nothing (waiting, failed, zero coverage) must not
+// move it.
+func (r *SourceRepository) ScheduleNextCrawl(ctx context.Context, id string, nextCrawlAt time.Time, healthScore float64) error {
+	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
+		Updates(map[string]any{"next_crawl_at": nextCrawlAt, "health_score": healthScore}).Error
+}
+
+// SetWaiting records (since nil and state "" clear) when the source started
+// waiting and in which state.
+func (r *SourceRepository) SetWaiting(ctx context.Context, id string, since *time.Time, state string) error {
+	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
+		Updates(map[string]any{"waiting_since": since, "waiting_state": state}).Error
+}
+
+// BumpUnproductive counts one more consecutive crawl that was not a
+// success, once per event: a redelivered event (the same eventID) changes
+// nothing and reports bumped false.
+func (r *SourceRepository) BumpUnproductive(ctx context.Context, id, eventID string) (bool, error) {
+	res := r.db(ctx, false).Model(&domain.Source{}).Where("id = ? AND unproductive_event <> ?", id, eventID).
+		UpdateColumns(map[string]any{
+			"unproductive_runs":  gorm.Expr("unproductive_runs + 1"),
+			"unproductive_event": eventID,
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
 // UpdateCrawlCursor stores an opaque cursor string used by paginated crawlers.
 func (r *SourceRepository) UpdateCrawlCursor(ctx context.Context, id string, cursor string) error {
 	return r.db(ctx, false).
@@ -307,8 +382,13 @@ func (r *SourceRepository) RecordSuccess(ctx context.Context, id string, healthS
 		Updates(map[string]any{
 			"health_score":         healthScore,
 			"consecutive_failures": 0,
+			"unproductive_runs":    0,
+			"waiting_since":        nil,
+			"waiting_state":        "",
 			"status":               statusExpr,
-			"last_seen_at":         time.Now(),
+			// last_seen_at is not touched here: it is the incremental
+			// crawl cutoff and moves only after a finished pass
+			// (UpdateNextCrawl from the page-completed handler).
 		}).Error
 }
 
@@ -346,13 +426,14 @@ func (r *SourceRepository) FlagNeedsTuning(ctx context.Context, id string, needs
 
 // PauseSource manually pauses a source.
 func (r *SourceRepository) PauseSource(ctx context.Context, id string) error {
-	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).Update("status", domain.SourcePaused).Error
+	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
+		Updates(withWaitCleared(map[string]any{"status": domain.SourcePaused})).Error
 }
 
 // EnableSource re-enables a paused or disabled source.
 func (r *SourceRepository) EnableSource(ctx context.Context, id string) error {
 	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
-		Updates(map[string]any{"status": domain.SourceActive, "consecutive_failures": 0}).Error
+		Updates(withWaitCleared(map[string]any{"status": domain.SourceActive, "consecutive_failures": 0})).Error
 }
 
 // ListHealthReport returns all sources with health info ordered by worst first.
@@ -402,7 +483,7 @@ func (r *SourceRepository) ReduceCrawlFrequency(ctx context.Context, id string) 
 func (r *SourceRepository) DisableSource(ctx context.Context, id string) error {
 	return r.db(ctx, false).Model(&domain.Source{}).
 		Where("id = ?", id).
-		Update("status", domain.SourceDisabled).Error
+		Updates(withWaitCleared(map[string]any{"status": domain.SourceDisabled})).Error
 }
 
 // StopSource is the operator-driven "kill switch" — flips a source to
@@ -413,11 +494,11 @@ func (r *SourceRepository) DisableSource(ctx context.Context, id string) error {
 func (r *SourceRepository) StopSource(ctx context.Context, id, operator string, at time.Time) error {
 	return r.db(ctx, false).Model(&domain.Source{}).
 		Where("id = ?", id).
-		Updates(map[string]any{
+		Updates(withWaitCleared(map[string]any{
 			"status":          domain.SourceDisabled,
 			"last_stopped_at": at,
 			"last_stopped_by": operator,
-		}).Error
+		})).Error
 }
 
 // StartSource reverses a stop — flips a SourceDisabled row back to
@@ -428,10 +509,10 @@ func (r *SourceRepository) StopSource(ctx context.Context, id, operator string, 
 func (r *SourceRepository) StartSource(ctx context.Context, id string) error {
 	return r.db(ctx, false).Model(&domain.Source{}).
 		Where("id = ?", id).
-		Updates(map[string]any{
+		Updates(withWaitCleared(map[string]any{
 			"status":               domain.SourceActive,
 			"consecutive_failures": 0,
-		}).Error
+		})).Error
 }
 
 // RecordVerifyResult stores the outcome of a pre-crawl reachability probe.

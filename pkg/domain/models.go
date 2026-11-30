@@ -236,6 +236,22 @@ type Source struct {
 	// per-host politeness windows. Operator-toggled via PUT
 	// /admin/sources/{id}.
 	FrontierEnabled bool `gorm:"not null;default:false" json:"frontier_enabled"`
+
+	// WaitingSince is when the source entered its current waiting state
+	// (WaitingState: authorization_pending, robots_disallowed or
+	// terms_forbidden); nil and "" when the latest crawl was not a wait.
+	// Any other crawl outcome (failure, tuning, success) and any operator
+	// status change (pause, resume, stop, start) clear them; entering a
+	// different waiting state restarts the clock.
+	WaitingSince *time.Time `gorm:"column:waiting_since" json:"waiting_since,omitempty"`
+	WaitingState string     `gorm:"column:waiting_state;type:varchar(32);not null;default:''" json:"waiting_state,omitempty"`
+	// UnproductiveRuns counts consecutive crawls that were not a success
+	// (waiting or failed); a success resets it. A waiting source is demoted
+	// to degraded after about a week of them.
+	UnproductiveRuns int `gorm:"column:unproductive_runs;not null;default:0" json:"unproductive_runs"`
+	// UnproductiveEvent is the crawl.page.completed event last counted in
+	// UnproductiveRuns, so a redelivered event is not counted twice.
+	UnproductiveEvent string `gorm:"column:unproductive_event;type:varchar(40);not null;default:''" json:"-"`
 }
 
 func (Source) TableName() string { return "sources" }

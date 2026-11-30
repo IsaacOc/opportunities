@@ -18,20 +18,13 @@ type Config struct {
 	OpportunityKindsDir string `env:"OPPORTUNITY_KINDS_DIR" envDefault:"/etc/opportunity-kinds"`
 
 	// UserAgent for outbound HTTP. Mirrors crawler.
-	UserAgent string `env:"USER_AGENT" envDefault:"StawiBot/1.0 (+https://stawi.org)"`
+	UserAgent string `env:"USER_AGENT" envDefault:"opportunities-bot/2.0 (+https://stawicv.com)"`
+	// RespectRobots makes every outbound crawl fetch obey the host's
+	// robots.txt for UserAgent. Off only for tests against local fixtures.
+	RespectRobots bool `env:"CRAWL_RESPECT_ROBOTS" envDefault:"true"`
 
 	// HTTPTimeoutSec bounds the per-URL fetch. Default 20s.
 	HTTPTimeoutSec int `env:"HTTP_TIMEOUT_SEC" envDefault:"20"`
-
-	// Unblocker fallback — same contract as the crawler.
-	UnblockerProxyURL   string `env:"UNBLOCKER_PROXY_URL"`
-	UnblockerCACert     string `env:"UNBLOCKER_CA_CERT"`
-	UnblockerTimeoutSec int    `env:"UNBLOCKER_TIMEOUT_SEC" envDefault:"60"`
-
-	ScrapeDoToken   string `env:"SCRAPEDO_TOKEN"`
-	ScrapeDoRender  bool   `env:"SCRAPEDO_RENDER" envDefault:"false"`
-	ScrapeDoSuper   bool   `env:"SCRAPEDO_SUPER" envDefault:"false"`
-	ScrapeDoGeoCode string `env:"SCRAPEDO_GEOCODE"`
 
 	DequeueBatch       int           `env:"DEQUEUE_BATCH" envDefault:"5"`
 	MaxAttempts        int           `env:"MAX_ATTEMPTS" envDefault:"5"`
