@@ -170,7 +170,7 @@ export function DashboardSidebar({
   const itemClass = (isActive: boolean) =>
     `flex min-h-[44px] w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
       isActive
-        ? 'bg-accent-500/10 text-main ring-1 ring-inset ring-accent-500/25'
+        ? 'bg-brand/10 text-main ring-1 ring-inset ring-brand/25'
         : 'text-secondary hover:bg-surface-hover hover:text-main'
     }`;
 
@@ -180,14 +180,12 @@ export function DashboardSidebar({
         {sections.map((s) => {
           const isActive = s.id === active;
           const icon = (
-            <span className={isActive ? 'text-accent-600 dark:text-accent-400' : 'text-secondary'}>
-              {s.icon}
-            </span>
+            <span className={isActive ? 'text-brand-ink' : 'text-secondary'}>{s.icon}</span>
           );
           const label = <span className="truncate">{t(s.labelKey)}</span>;
           const badge =
             s.badge != null && s.badge > 0 ? (
-              <span className="ml-auto inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-accent-600 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-white">
+              <span className="ml-auto inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-brand px-1.5 py-0.5 text-xs font-semibold tabular-nums text-white">
                 {s.badge > 99 ? '99+' : s.badge}
               </span>
             ) : null;

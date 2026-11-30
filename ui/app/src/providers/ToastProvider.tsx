@@ -11,10 +11,10 @@ import { useToastStore, type Toast } from '@/stores/toastStore';
 let _containerOwner: symbol | null = null;
 
 const VARIANT_CLASSES: Record<Toast['variant'], string> = {
-  success: 'border-emerald-200 bg-emerald-50 text-emerald-900',
-  error: 'border-red-200   bg-red-50   text-red-900',
-  warning: 'border-amber-200 bg-amber-50 text-amber-900',
-  info: 'border-blue-200  bg-blue-50  text-blue-900',
+  success: 'border-brand/30 bg-success-soft text-success-ink',
+  error: 'border-danger/30   bg-danger-soft   text-danger-ink',
+  warning: 'border-warning/30 bg-warning-soft text-warning-ink',
+  info: 'border-info/30  bg-info-soft  text-info-ink',
 };
 
 const ICON: Record<Toast['variant'], string> = {

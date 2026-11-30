@@ -1,20 +1,26 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>{{ if .IsHome }}{{ .Site.Title }}{{ else }}{{ .Title }} — {{ .Site.Title }}{{ end }}</title>
+{{- $brand := hugo.Data.brand }}
+{{- $title := partial "brandify.html" .Title }}
+<title>{{ if .IsHome }}{{ $brand.name }}: {{ $brand.tagline }}{{ else }}{{ $title }} · {{ $brand.name }}{{ end }}</title>
 {{ with .Params.robots }}<meta name="robots" content="{{ . }}">{{ end }}
-<meta name="description" content="{{ with .Description }}{{ . }}{{ else }}{{ .Site.Params.description }}{{ end }}">
+{{- $desc := partial "brandify.html" (.Description | default $brand.description) }}
+<meta name="description" content="{{ $desc }}">
 
 <!-- Open Graph -->
-<meta property="og:title" content="{{ .Title }}">
-<meta property="og:description" content="{{ with .Description }}{{ . }}{{ else }}{{ .Site.Params.description }}{{ end }}">
+<meta property="og:title" content="{{ if .IsHome }}{{ $brand.name }}{{ else }}{{ $title }} · {{ $brand.name }}{{ end }}">
+<meta property="og:description" content="{{ $desc }}">
 <meta property="og:type" content="{{ if .IsHome }}website{{ else }}article{{ end }}">
 <meta property="og:url" content="{{ .Permalink }}">
-<meta property="og:site_name" content="{{ .Site.Title }}">
+<meta property="og:site_name" content="{{ $brand.name }}">
+{{ with $brand.ogImage }}{{ if fileExists (path.Join "static" .) }}<meta property="og:image" content="{{ . | absURL }}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">{{ end }}{{ end }}
 
 <!-- Twitter -->
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="{{ .Title }}">
-<meta name="twitter:description" content="{{ with .Description }}{{ . }}{{ else }}{{ .Site.Params.description }}{{ end }}">
+<meta name="twitter:title" content="{{ $title }}">
+<meta name="twitter:description" content="{{ $desc }}">
 
 <!-- Canonical -->
 <link rel="canonical" href="{{ .Permalink }}">
@@ -24,9 +30,9 @@
 {
   "@context": "https://schema.org",
   "@type": "WebSite",
-  "name": "{{ .Site.Title }}",
+  "name": {{ $brand.name | jsonify }},
   "url": "{{ .Site.BaseURL }}",
-  "description": "{{ .Site.Params.description }}",
+  "description": {{ $brand.description | jsonify }},
   "potentialAction": {
     "@type": "SearchAction",
     "target": {
@@ -41,26 +47,25 @@
 {
   "@context": "https://schema.org",
   "@type": "Organization",
-  "name": "Stawi",
+  "name": {{ $brand.name | jsonify }},
   "url": "{{ .Site.BaseURL }}",
-  "logo": "{{ .Site.BaseURL }}images/logo.svg",
-  "description": "{{ .Site.Params.description }}",
-  "sameAs": []
+  "logo": "{{ $brand.markSvg | absURL }}",
+  "description": {{ $brand.description | jsonify }},
+  "parentOrganization": { "@type": "Organization", "name": {{ $brand.legalEntity | jsonify }}, "url": {{ $brand.parentUrl | jsonify }} },
+  "sameAs": [{{ $brand.parentUrl | jsonify }}]
 }
 </script>
 
-<!-- Google Fonts: Inter (UI) + Playfair Display (display / headlines) -->
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500;1,600&display=swap">
+<!-- Self-hosted Plus Jakarta Sans (variable, latin). One preload, no
+     third-party CSS on the critical path; latin-ext loads on demand. -->
+<link rel="preload" href="/fonts/plus-jakarta-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 
 <!-- Favicon / icons -->
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/favicon.svg">
-<link rel="mask-icon" href="/favicon.svg" color="#45b739">
 <link rel="manifest" href="/site.webmanifest">
-<meta name="theme-color" content="#090b10">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#0c1226">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="{{ $brand.themeColor }}">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="{{ $brand.themeColorDark }}">
 
 {{/* Apply theme class before first paint to avoid dark-mode flash.
       Mirrors ui/app/src/providers/ThemeProvider.tsx. */}}
@@ -70,6 +75,7 @@
       var v = localStorage.getItem('stawi-theme');
       var dark = v === 'dark' || (!v && window.matchMedia('(prefers-color-scheme: dark)').matches);
       if (dark) document.documentElement.classList.add('dark');
+      if (localStorage.getItem('stawi.authed') === '1') document.documentElement.setAttribute('data-authed', '');
     } catch (e) {}
   })();
 </script>
@@ -103,15 +109,14 @@
 <!-- CSS: served from /css/main.css (pre-built by PostCSS+Tailwind).
      In dev, rebuild with: cd ui && npx postcss assets/css/main.css -o static/css/main.css
      In production (CF Pages / make ui-build), the Makefile runs postcss before hugo. -->
-<link rel="stylesheet" href="/css/main.css">
+{{/* Versioned by content: browsers and the edge-cache build key (functions/_lib/build.ts) pick up a new stylesheet. */}}
+<link rel="stylesheet" href="/css/main.css?v={{ substr (readFile "static/css/main.css" | md5) 0 10 }}">
 
 <!-- Warm auth + jobs-API connections so the first click / snapshot
      fetch / search doesn't pay cold DNS + TLS latency. Job bodies load
      from the Postgres-backed API (apiURL), not object storage. -->
 <link rel="preconnect" href="{{ .Site.Params.oidcIssuer | default "https://oauth2.stawi.org" }}" crossorigin>
 {{ with .Site.Params.apiURL }}<link rel="preconnect" href="{{ (urls.Parse .).Scheme }}://{{ (urls.Parse .).Host }}" crossorigin>{{ end }}
-<!-- Unsplash CDN hosts the profession photos on the home page. -->
-<link rel="preconnect" href="https://images.unsplash.com" crossorigin>
 {{/* List pages: start the first API page request while the HTML parses. */}}
 {{ with .Params.preloadAPI }}<link rel="preload" as="fetch" crossorigin="anonymous" href="{{ $.Site.Params.apiURL }}{{ . }}">{{ end }}
 

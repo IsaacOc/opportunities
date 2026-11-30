@@ -103,9 +103,9 @@ function PetalMark() {
         ))}
         <defs>
           <linearGradient id="sidePetal" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#a78bfa" />
-            <stop offset="55%" stopColor="#6366f1" />
-            <stop offset="100%" stopColor="#3b82f6" />
+            <stop offset="0%" style={{ stopColor: 'rgb(var(--sw-brand-tint))' }} />
+            <stop offset="55%" style={{ stopColor: 'rgb(var(--sw-brand))' }} />
+            <stop offset="100%" style={{ stopColor: 'rgb(var(--sw-brand-deep))' }} />
           </linearGradient>
         </defs>
       </svg>
@@ -116,8 +116,13 @@ function PetalMark() {
 function SendSpinner() {
   return (
     <svg className="h-9 w-9 animate-spin" viewBox="0 0 40 40" fill="none" aria-hidden>
-      <circle cx="20" cy="20" r="14" stroke="#bfdbfe" strokeWidth="3" />
-      <path d="M20 6a14 14 0 0 1 14 14" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+      <circle cx="20" cy="20" r="14" className="stroke-brand-tint" strokeWidth="3" />
+      <path
+        d="M20 6a14 14 0 0 1 14 14"
+        className="stroke-brand"
+        strokeWidth="3"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -371,19 +376,19 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-col items-center gap-2 px-5 pb-3 pt-5">
         <PetalMark />
-        <p className="max-w-[17.5rem] text-center text-[11px] leading-relaxed text-stone-600 dark:text-stone-300">
+        <p className="max-w-[17.5rem] text-center text-xs leading-relaxed text-secondary">
           AI guidance is optional. Your conversation helps personalize matching and does not replace
           applying on the listing.
         </p>
       </div>
 
       <div
-        className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-white px-5 py-4 dark:bg-navy-900"
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-surface px-5 py-4"
         role="log"
         aria-live="polite"
         aria-label="Opportunity assistant"
       >
-        {!hydrated && <p className="text-center text-sm text-stone-400">Loading conversation…</p>}
+        {!hydrated && <p className="text-center text-sm text-secondary">Loading conversation…</p>}
         {messages.map((m, i) => {
           if (m.role === 'user') {
             const text = displayUserContent(m.content);
@@ -391,7 +396,7 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
             return (
               <div key={`u-${i}`} className="flex justify-end">
                 <div
-                  className={`max-w-[90%] rounded-xl bg-[#f0f2f5] px-3.5 py-2 text-[13.5px] leading-relaxed text-stone-900 dark:bg-navy-800 dark:text-stone-100 ${
+                  className={`max-w-[90%] rounded-xl bg-surface-muted px-3.5 py-2 text-sm leading-relaxed text-main ${
                     text.includes('\n') ? 'whitespace-pre-wrap' : ''
                   } ${cvName ? 'font-medium' : ''}`}
                 >
@@ -402,7 +407,7 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
           }
           return (
             <div key={`a-${i}`} className="space-y-3">
-              <div className="whitespace-pre-wrap text-[13.5px] leading-[1.65] text-stone-900 dark:text-stone-100">
+              <div className="whitespace-pre-wrap text-sm leading-[1.65] text-main">
                 {m.content}
               </div>
               {m.card ? <OpportunityChatCard card={m.card} /> : null}
@@ -410,7 +415,7 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
           );
         })}
         {sending && (
-          <div className="flex items-center gap-2 text-sm text-stone-400">
+          <div className="flex items-center gap-2 text-sm text-secondary">
             <SendSpinner />
             <span className="sr-only">Thinking</span>
           </div>
@@ -418,9 +423,9 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
         <div ref={bottomRef} />
       </div>
 
-      <div className="shrink-0 border-t border-stone-100 bg-stone-50/50 px-4 pb-4 pt-3 dark:border-navy-800 dark:bg-navy-900/40">
+      <div className="shrink-0 border-t border-muted bg-surface-muted/50 px-4 pb-4 pt-3">
         {error && (
-          <p className="mb-2 text-center text-xs text-red-600" role="alert">
+          <p className="mb-2 text-center text-xs text-danger-ink" role="alert">
             {error}
           </p>
         )}
@@ -430,14 +435,14 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
             onClick={() => {
               void login();
             }}
-            className="flex w-full items-center justify-center rounded-full border border-navy-800 bg-navy-900 px-4 py-2.5 text-sm font-medium text-white"
+            className="flex w-full items-center justify-center rounded-full border border-brand bg-brand px-4 py-2.5 text-sm font-medium text-white"
           >
             Chat
           </button>
         ) : (
           <form
             onSubmit={onSubmit}
-            className="flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-2 py-1.5 shadow-sm outline-none dark:border-navy-600 dark:bg-navy-950"
+            className="flex items-center gap-1.5 rounded-full border border-muted-strong bg-surface px-2 py-1.5 shadow-sm outline-none"
           >
             <input
               ref={fileRef}
@@ -450,7 +455,7 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
               type="button"
               onClick={() => fileRef.current?.click()}
               disabled={sending}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-stone-50 hover:text-blue-600 disabled:opacity-40"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-secondary hover:bg-surface-hover hover:text-brand-ink disabled:opacity-40"
               aria-label="Upload resume"
               title="Upload resume"
             >
@@ -472,18 +477,18 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
               onKeyDown={onKeyDown}
               placeholder="Ask a question…"
               disabled={sending}
-              className="preference-chat-input min-w-0 flex-1 border-0 bg-transparent py-2 text-sm text-stone-900 placeholder:text-stone-400 shadow-none outline-none ring-0 focus:border-transparent focus:outline-none focus:ring-0 focus:shadow-none focus-visible:outline-none focus-visible:ring-0"
+              className="preference-chat-input min-w-0 flex-1 border-0 bg-transparent py-2 text-sm text-main placeholder:text-secondary shadow-none outline-none ring-0 focus:border-transparent focus:outline-none focus:ring-0 focus:shadow-none focus-visible:outline-none focus-visible:ring-0"
               aria-label="Ask a question about this opportunity"
             />
             {sending ? (
-              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-200">
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-info-soft">
                 <SendSpinner />
               </span>
             ) : (
               <button
                 type="submit"
                 disabled={!input.trim()}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white disabled:bg-stone-200 disabled:text-stone-400"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand text-white disabled:bg-surface-hover disabled:text-secondary"
                 aria-label="Send"
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -506,7 +511,7 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
   return (
     <>
       {/* Desktop rail */}
-      <aside className="hidden xl:flex xl:h-[min(100vh-6rem,720px)] xl:w-[22rem] xl:shrink-0 xl:flex-col xl:overflow-hidden xl:rounded-2xl xl:border xl:border-stone-200 xl:bg-white xl:shadow-sm dark:xl:border-navy-700 dark:xl:bg-navy-900">
+      <aside className="hidden xl:flex xl:h-[min(100vh-6rem,720px)] xl:w-[22rem] xl:shrink-0 xl:flex-col xl:overflow-hidden xl:rounded-2xl xl:border xl:border-muted xl:bg-surface xl:shadow-sm">
         {panel}
       </aside>
 
@@ -515,7 +520,7 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
         <button
           type="button"
           onClick={() => setOpenMobile(true)}
-          className="fixed bottom-5 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-lg"
+          className="fixed bottom-5 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-brand text-white shadow-lg"
           aria-label="Open job assistant"
         >
           <PetalMark />
@@ -528,11 +533,11 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
               aria-label="Close"
               onClick={() => setOpenMobile(false)}
             />
-            <div className="flex h-[80vh] flex-col overflow-hidden rounded-t-2xl bg-white shadow-xl dark:bg-navy-900">
+            <div className="flex h-[80vh] flex-col overflow-hidden rounded-t-2xl bg-surface shadow-xl">
               <div className="flex justify-end px-3 pt-2">
                 <button
                   type="button"
-                  className="rounded-full px-3 py-1 text-sm text-stone-500"
+                  className="rounded-full px-3 py-1 text-sm text-secondary"
                   onClick={() => setOpenMobile(false)}
                 >
                   Close

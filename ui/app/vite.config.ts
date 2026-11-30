@@ -43,6 +43,8 @@ export default defineConfig(({ command }) => ({
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),
+      // Shared design system + brand config (ui/design, ui/data).
+      '@design': resolve(__dirname, '../design'),
     },
   },
   build: {
@@ -50,7 +52,7 @@ export default defineConfig(({ command }) => ({
     outDir: resolve(__dirname, '../static/app'),
     emptyOutDir: true,
     manifest: false,
-    sourcemap: true,
+    sourcemap: false,
     rollupOptions: {
       input: resolve(__dirname, 'src/main.tsx'),
       output: {
@@ -67,6 +69,7 @@ export default defineConfig(({ command }) => ({
     strictPort: true,
     cors: true,
     origin: 'http://localhost:5173',
+    fs: { allow: ['..'] },
     // Proxy API requests to the production backend so the browser never
     // makes a cross-origin fetch ΓÇö CORS is bypassed entirely in dev.
     // Start Hugo with HUGO_PARAMS_apiURL=http://localhost:5173/jobs-api

@@ -115,15 +115,13 @@ function FacetBlock({
                 aria-pressed={isSel}
                 className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
                   isSel
-                    ? 'bg-accent-500/10 font-medium text-accent-700 dark:text-accent-300'
+                    ? 'bg-brand/10 font-medium text-brand-ink'
                     : 'text-secondary hover:bg-surface-muted'
                 }`}
                 onClick={() => onSelect(isSel ? undefined : e.key)}
               >
                 <span>{fmt(e.key)}</span>
-                <span
-                  className={`text-xs ${isSel ? 'text-accent-700 dark:text-accent-300' : 'text-secondary'}`}
-                >
+                <span className={`text-xs ${isSel ? 'text-brand-ink' : 'text-secondary'}`}>
                   {e.count.toLocaleString()}
                 </span>
               </button>

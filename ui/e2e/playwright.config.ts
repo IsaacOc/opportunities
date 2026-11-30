@@ -16,7 +16,11 @@ const external = Boolean(process.env.BASE_URL);
 export default defineConfig({
   testDir: './tests',
   timeout: 30_000,
-  expect: { timeout: 10_000 },
+  expect: {
+    timeout: 10_000,
+    toHaveScreenshot: { maxDiffPixelRatio: 0.001, animations: 'disabled', caret: 'hide' },
+  },
+  snapshotPathTemplate: '{testDir}/../visual-baseline/{projectName}/{arg}{ext}',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   // Locally, Chrome aborts in-flight requests with ERR_NETWORK_CHANGED whenever a
@@ -28,7 +32,11 @@ export default defineConfig({
   use: {
     baseURL: BASE_URL,
     trace: 'retain-on-failure',
-    launchOptions: { executablePath: process.env.CHROME || '/usr/bin/google-chrome' },
+    // VISUAL=1 runs inside the pinned Playwright image (make ui-visual), whose
+    // bundled Chromium renders identically on every machine.
+    launchOptions: process.env.VISUAL
+      ? {}
+      : { executablePath: process.env.CHROME || '/usr/bin/google-chrome' },
   },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } },

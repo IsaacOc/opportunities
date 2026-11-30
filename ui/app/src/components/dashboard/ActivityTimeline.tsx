@@ -1,5 +1,6 @@
 import { Icon } from '@/components/ui/Icon';
 import type { IconName } from '@/components/ui/Icon';
+import { BRAND } from '@design/brand';
 
 interface TimelineEntry {
   icon: IconName;
@@ -11,7 +12,7 @@ interface TimelineEntry {
 const entries: TimelineEntry[] = [
   {
     icon: 'dashboard',
-    title: 'Welcome to Stawi',
+    title: `Welcome to ${BRAND.name}`,
     description: 'Your AI-powered job matching dashboard is ready.',
     href: '/dashboard/#matches',
   },
@@ -46,7 +47,7 @@ export function ActivityTimeline() {
           return (
             <div key={entry.title} className="relative flex gap-4 pb-2">
               <div className="flex flex-col items-center">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-500/10 text-accent-700 ring-4 dark:text-accent-400 ring-surface">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand/10 text-brand-ink ring-4 ring-surface">
                   <Icon name={entry.icon} size={16} />
                 </span>
                 {!isLast && <div className="mt-1 h-full w-px bg-muted" aria-hidden="true" />}

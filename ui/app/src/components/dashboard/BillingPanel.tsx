@@ -58,7 +58,7 @@ export function BillingPanel({
       <Panel title={t('settings.sectionSubscription')}>
         {cancelAtPeriodEnd && (
           <div
-            className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200"
+            className="mb-4 rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-warning-ink"
             role="status"
           >
             <p className="font-medium">Cancellation scheduled</p>
@@ -80,13 +80,11 @@ export function BillingPanel({
               </span>
               {' · '}
               {cancelAtPeriodEnd ? (
-                <span className="font-medium text-amber-700 dark:text-amber-300">
+                <span className="font-medium text-warning-ink">
                   Ends {periodLabel ?? 'this period'}
                 </span>
               ) : (
-                <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                  {t('dash.active')}
-                </span>
+                <span className="font-medium text-success-ink">{t('dash.active')}</span>
               )}
             </p>
             {periodLabel && !cancelAtPeriodEnd && (

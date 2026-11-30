@@ -44,7 +44,7 @@ export default function JobBody({ snap }: { snap: OpportunitySnapshot }) {
             {seniorityLabel(seniority)}
           </span>
         )}
-        {money && <span className="font-medium text-accent-700 dark:text-accent-400">{money}</span>}
+        {money && <span className="font-medium text-brand-ink">{money}</span>}
       </div>
 
       {(skillsRequired.length > 0 || skillsNice.length > 0) && (

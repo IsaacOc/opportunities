@@ -128,10 +128,7 @@ export function OpportunityCard({
         className="mt-1 block text-sm text-secondary"
       />
       {why && (
-        <p
-          className="mt-1.5 text-xs leading-relaxed text-accent-700 dark:text-accent-300"
-          data-testid="why-matched"
-        >
+        <p className="mt-1.5 text-xs leading-relaxed text-brand-ink" data-testid="why-matched">
           {why}
         </p>
       )}
@@ -141,7 +138,7 @@ export function OpportunityCard({
   const scoreBadge =
     isMatched && matchPct != null ? (
       <span
-        className="shrink-0 rounded-lg bg-accent-500/10 px-2.5 py-1 text-sm font-semibold tabular-nums text-accent-700 dark:text-accent-300"
+        className="shrink-0 rounded-lg bg-brand/10 px-2.5 py-1 text-sm font-semibold tabular-nums text-brand-ink"
         title="Match score (CV + preferences fit)"
       >
         {matchPct}
@@ -190,19 +187,19 @@ export function OpportunityCard({
   return (
     <li
       className={`ds-list-item flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-4 ${
-        isMatched ? 'border-l-[3px] border-l-accent-500' : ''
+        isMatched ? 'border-l-[3px] border-l-brand' : ''
       } ${isTriage && listingHref ? 'transition-colors hover:bg-surface-hover/60' : ''}`}
     >
       <div className="min-w-0 flex-1">
         {isTriage && listingHref ? (
           <a
             href={listingHref}
-            className="group flex items-start justify-between gap-3 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40 focus-visible:ring-offset-2 focus-visible:ring-offset-page"
+            className="group flex items-start justify-between gap-3 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40 focus-visible:ring-offset-2 focus-visible:ring-offset-page"
             aria-label={`View listing: ${title}`}
           >
             <div className="min-w-0">
               {meta}
-              <p className="mt-2 text-xs font-medium text-accent-700 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 dark:text-accent-400">
+              <p className="mt-2 text-xs font-medium text-brand-ink opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
                 View listing →
               </p>
             </div>

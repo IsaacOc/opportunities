@@ -1,5 +1,6 @@
 baseURL = "https://stawicv.com/"
 languageCode = "en"
+# Product name, tagline and logo live in data/brand.json (one place to rename).
 title = "Stawi CV"
 
 [params]
@@ -77,8 +78,17 @@ title = "Stawi CV"
 
 # No section RSS: /<section>/index.xml sat under the listing splats in
 # static/_redirects and was served as HTML. Home keeps its feed.
+[mediaTypes."application/manifest+json"]
+  suffixes = ["webmanifest"]
+
+[outputFormats.webappmanifest]
+  mediaType = "application/manifest+json"
+  baseName = "site"
+  isPlainText = true
+  notAlternative = true
+
 [outputs]
-  home = ["HTML", "RSS"]
+  home = ["HTML", "RSS", "webappmanifest"]
   section = ["HTML"]
   taxonomy = ["HTML"]
   term = ["HTML"]

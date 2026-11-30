@@ -318,24 +318,24 @@ export default function Onboarding() {
   if (!hasSession) {
     return (
       <div className="mx-auto flex max-w-sm flex-col items-center px-4 py-20 text-center">
-        <h1 className="text-xl font-semibold text-gray-900 dark:text-white">Sign in to continue</h1>
-        <p className="mt-2 text-sm text-gray-600 dark:text-stone-300">
+        <h1 className="text-xl font-semibold text-main">Sign in to continue</h1>
+        <p className="mt-2 text-sm text-secondary">
           Secure sign-in — then a short profile chat and subscribe to unlock matches.
         </p>
         <button
           type="button"
           onClick={() => void onSignIn()}
           disabled={loginBusy}
-          className="mt-6 inline-flex items-center rounded-full bg-navy-900 px-6 py-3 text-sm font-semibold text-white hover:bg-navy-800 disabled:opacity-70"
+          className="mt-6 inline-flex items-center rounded-full bg-brand px-6 py-3 text-sm font-semibold text-white hover:bg-brand-deep disabled:opacity-70"
         >
           {loginBusy ? 'Signing in…' : 'Sign in'}
         </button>
         {loginError && (
-          <p className="mt-3 text-sm text-red-600" role="alert">
+          <p className="mt-3 text-sm text-danger-ink" role="alert">
             {loginError}
           </p>
         )}
-        <a href="/search/" className="mt-4 text-sm text-gray-500 hover:underline">
+        <a href="/search/" className="mt-4 text-sm text-secondary hover:underline">
           Browse jobs instead
         </a>
       </div>
@@ -345,24 +345,24 @@ export default function Onboarding() {
   if (phase === 'chat') {
     return (
       <div
-        className="flex min-h-[min(100dvh,40rem)] flex-col bg-stone-50/80 dark:bg-navy-950"
+        className="flex min-h-[min(100dvh,40rem)] flex-col bg-surface-muted/80"
         data-user-stage={userCtx.stage}
       >
         <div className="mx-auto w-full max-w-2xl space-y-3 px-4 pt-4">
           <UserStageBanner stage={userCtx} />
           {loadError && (
-            <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+            <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-ink" role="alert">
               {loadError}
             </p>
           )}
           <header className="px-0.5">
-            <p className="text-xs font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-300">
+            <p className="text-xs font-semibold uppercase tracking-wide text-brand-ink">
               {userCtx.label}
             </p>
-            <h1 className="mt-0.5 text-lg font-semibold tracking-tight text-gray-900 dark:text-white">
+            <h1 className="mt-0.5 text-lg font-semibold tracking-tight text-main">
               Tell us what you want next
             </h1>
-            <p className="mt-1 text-sm text-gray-600 dark:text-stone-300">{userCtx.summary}</p>
+            <p className="mt-1 text-sm text-secondary">{userCtx.summary}</p>
           </header>
         </div>
         {draftLoaded ? (
@@ -409,29 +409,32 @@ export default function Onboarding() {
         <UserStageBanner stage={userCtx} />
       </div>
       {loadError && (
-        <p className="mb-5 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+        <p
+          className="mb-5 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-ink"
+          role="alert"
+        >
           {loadError}
         </p>
       )}
       <header className="mb-6 text-center">
-        <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+        <p className="text-xs font-semibold uppercase tracking-wide text-success-ink">
           {userCtx.label}
         </p>
-        <h1 className="mt-1 text-2xl font-bold tracking-tight text-gray-900 dark:text-white sm:text-3xl">
+        <h1 className="mt-1 text-2xl font-bold tracking-tight text-main sm:text-3xl">
           Subscribe to unlock matches
         </h1>
-        <p className="mt-2 text-sm text-gray-600 dark:text-stone-300">{userCtx.summary}</p>
+        <p className="mt-2 text-sm text-secondary">{userCtx.summary}</p>
       </header>
 
       {chips.length > 0 && (
-        <div className="mb-5 rounded-2xl border border-stone-200 bg-stone-50 px-4 py-3 dark:border-navy-700 dark:bg-navy-900/60">
+        <div className="mb-5 rounded-2xl border border-muted bg-surface-muted px-4 py-3">
           <div className="flex flex-wrap gap-2">
             {chips.map((c) => (
               <span
                 key={c.key}
-                className="inline-flex max-w-full items-center rounded-full bg-white px-2.5 py-1 text-xs text-stone-700 ring-1 ring-stone-200 dark:bg-navy-800 dark:text-stone-200 dark:ring-navy-600"
+                className="inline-flex max-w-full items-center rounded-full bg-surface px-2.5 py-1 text-xs text-main ring-1 ring-muted"
               >
-                <span className="mr-1 text-stone-400">{c.label}</span>
+                <span className="mr-1 text-secondary">{c.label}</span>
                 <span className="truncate font-medium">{c.value}</span>
               </span>
             ))}
@@ -439,7 +442,7 @@ export default function Onboarding() {
           <button
             type="button"
             onClick={openChat}
-            className="mt-2 text-xs font-medium text-navy-800 underline-offset-2 hover:underline dark:text-blue-300"
+            className="mt-2 text-xs font-medium text-main underline-offset-2 hover:underline"
           >
             Edit in chat
           </button>
@@ -460,33 +463,31 @@ export default function Onboarding() {
               onClick={() => selectPlan(p.id)}
               className={`group flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition disabled:opacity-60 ${
                 selected
-                  ? 'border-navy-900 bg-navy-900 text-white shadow-md dark:border-blue-500 dark:bg-blue-600'
-                  : 'border-stone-200 bg-white text-gray-900 hover:border-navy-400 hover:shadow-sm dark:border-navy-700 dark:bg-navy-900 dark:text-white dark:hover:border-navy-500'
-              } ${p.highlight && !selected ? 'ring-2 ring-accent-400/40' : ''}`}
+                  ? 'border-brand bg-brand text-white shadow-md'
+                  : 'border-muted bg-surface text-main hover:border-muted-strong hover:shadow-sm'
+              } ${p.highlight && !selected ? 'ring-2 ring-brand/40' : ''}`}
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-base font-semibold">{p.name}</span>
                   <span
-                    className={`shrink-0 text-sm font-semibold ${selected ? 'text-white' : 'text-gray-700 dark:text-stone-200'}`}
+                    className={`shrink-0 text-sm font-semibold ${selected ? 'text-white' : 'text-main'}`}
                   >
                     ${p.price}
                     <span className="font-normal">/mo</span>
                   </span>
                 </div>
-                <p
-                  className={`mt-0.5 text-sm ${selected ? 'text-white' : 'text-gray-600 dark:text-stone-300'}`}
-                >
+                <p className={`mt-0.5 text-sm ${selected ? 'text-white' : 'text-secondary'}`}>
                   {p.tagline}
                 </p>
               </div>
               <span
                 aria-hidden="true"
                 className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
-                  selected ? 'border-white bg-white' : 'border-stone-400 dark:border-stone-500'
+                  selected ? 'border-white bg-surface' : 'border-muted-strong'
                 }`}
               >
-                {selected && <span className="h-2.5 w-2.5 rounded-full bg-navy-900" />}
+                {selected && <span className="h-2.5 w-2.5 rounded-full bg-brand" />}
               </span>
             </button>
           );
@@ -499,7 +500,7 @@ export default function Onboarding() {
         disabled={submitting}
         aria-busy={submitting}
         data-testid="confirm-payment"
-        className="mt-5 inline-flex min-h-[48px] w-full items-center justify-center rounded-full bg-navy-900 px-6 py-3 text-sm font-semibold text-white hover:bg-navy-800 disabled:opacity-70 dark:bg-blue-600 dark:hover:bg-blue-500"
+        className="mt-5 inline-flex min-h-[48px] w-full items-center justify-center rounded-full bg-brand px-6 py-3 text-sm font-semibold text-white hover:bg-brand-deep disabled:opacity-70"
       >
         {submitting
           ? 'Opening checkout…'
@@ -507,12 +508,15 @@ export default function Onboarding() {
       </button>
 
       {submitError && (
-        <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+        <p
+          className="mt-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-ink"
+          role="alert"
+        >
           {submitError}
         </p>
       )}
 
-      <p className="mt-5 text-center text-xs leading-relaxed text-gray-500 dark:text-stone-400">
+      <p className="mt-5 text-center text-xs leading-relaxed text-secondary">
         By continuing you agree to the{' '}
         <a href="/terms/" className="underline" target="_blank" rel="noreferrer">
           terms
@@ -525,8 +529,8 @@ export default function Onboarding() {
         only charged after you continue to payment.
       </p>
 
-      <div className="mt-6 border-t border-stone-200 pt-4 dark:border-navy-700">
-        <p className="text-center text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-stone-400">
+      <div className="mt-6 border-t border-muted pt-4">
+        <p className="text-center text-xs font-semibold uppercase tracking-wide text-secondary">
           Not ready to subscribe?
         </p>
         <div className="mt-3 flex flex-col items-center justify-center gap-2 sm:flex-row sm:gap-6">
@@ -534,7 +538,7 @@ export default function Onboarding() {
             type="button"
             disabled={submitting}
             onClick={() => void skipForNow()}
-            className="text-sm font-medium text-gray-600 underline-offset-2 hover:text-gray-900 hover:underline disabled:opacity-50 dark:text-stone-300 dark:hover:text-white"
+            className="text-sm font-medium text-secondary underline-offset-2 hover:text-main hover:underline disabled:opacity-50"
           >
             {freeTier
               ? 'Skip for now: use your free shortlist'
@@ -544,12 +548,12 @@ export default function Onboarding() {
             type="button"
             disabled={submitting}
             onClick={() => void saveAndExit()}
-            className="text-sm font-medium text-gray-600 underline-offset-2 hover:text-gray-900 hover:underline disabled:opacity-50 dark:text-stone-300 dark:hover:text-white"
+            className="text-sm font-medium text-secondary underline-offset-2 hover:text-main hover:underline disabled:opacity-50"
           >
             Save my answers &amp; exit
           </button>
         </div>
-        <p className="mt-2 text-center text-xs text-gray-500 dark:text-stone-400">
+        <p className="mt-2 text-center text-xs text-secondary">
           Your profile is saved either way — you can subscribe later from your account.
         </p>
       </div>

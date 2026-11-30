@@ -1,11 +1,11 @@
 ---
-title: "About Stawi CV"
-description: "How Stawi CV works, what we do, and who we're building it for."
+title: "About {brand}"
+description: "How {brand} works, what we do, and who we're building it for."
 ---
 
 ## Our mission
 
-Stawi CV is a live, curated job board. We aggregate openings from companies
+{{< brand >}} is a live, curated job board. We aggregate openings from companies
 hiring worldwide, run them through a quality gate, and surface the ones most
 relevant to you.
 

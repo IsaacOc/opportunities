@@ -49,7 +49,7 @@ export default function CategoryIndex() {
             key={k ?? 'all'}
             href={k ? `/categories/?kind=${k}` : '/categories/'}
             aria-current={k === kind ? 'page' : undefined}
-            className="rounded-full border border-muted px-3 py-1.5 text-sm text-secondary hover:text-main aria-[current=page]:border-accent-500 aria-[current=page]:bg-accent-500/10 aria-[current=page]:text-accent-700 dark:aria-[current=page]:text-accent-300"
+            className="rounded-full border border-muted px-3 py-1.5 text-sm text-secondary hover:text-main aria-[current=page]:border-brand aria-[current=page]:bg-brand/10 aria-[current=page]:text-brand-ink"
           >
             {k ? kindRoute(k).plural : 'All'}
           </a>
@@ -79,7 +79,7 @@ export default function CategoryIndex() {
             <li key={c.key}>
               <a
                 href={categoryHref(c.key, kind)}
-                className="block h-full rounded-lg border border-muted bg-surface p-4 transition-colors hover:border-accent-500/50"
+                className="block h-full rounded-lg border border-muted bg-surface p-4 transition-colors hover:border-brand/50"
               >
                 <div className="font-medium text-main">{entryLabel(c)}</div>
                 <div className="mt-1 text-xs text-secondary">
@@ -94,7 +94,7 @@ export default function CategoryIndex() {
       {!q.isLoading && !q.isError && cats.length === 0 && (
         <p className="mt-10 text-center text-sm text-secondary">
           No categories yet.{' '}
-          <a href="/search/" className="font-medium text-accent-700 underline dark:text-accent-300">
+          <a href="/search/" className="font-medium text-brand-ink underline">
             Search listings
           </a>
         </p>

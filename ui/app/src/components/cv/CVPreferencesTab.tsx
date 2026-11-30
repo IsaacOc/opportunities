@@ -106,7 +106,7 @@ export function CVPreferencesTab() {
           These fields power job matching. Keep them accurate so we only surface roles that fit.
         </p>
         {missing.length > 0 ? (
-          <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-amber-800 dark:text-amber-200">
+          <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-warning-ink">
             {missing.map((m) => (
               <li key={m}>
                 Missing: <code className="text-xs">{m}</code>
@@ -114,7 +114,7 @@ export function CVPreferencesTab() {
             ))}
           </ul>
         ) : (
-          <p className="mt-3 text-sm font-medium text-emerald-700 dark:text-emerald-400">
+          <p className="mt-3 text-sm font-medium text-success-ink">
             Core matching signals look complete.
           </p>
         )}

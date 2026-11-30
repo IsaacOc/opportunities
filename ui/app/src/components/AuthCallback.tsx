@@ -189,7 +189,7 @@ export default function AuthCallback() {
     <div className="flex min-h-[60vh] items-center justify-center px-4 py-16">
       <div className="w-full max-w-md text-center">
         <div
-          className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-accent-500 border-t-transparent"
+          className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-brand border-t-transparent"
           aria-label="Completing sign in"
         />
         <p className="mt-4 text-secondary">Completing sign in…</p>

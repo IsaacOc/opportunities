@@ -148,7 +148,7 @@ function PageBtn({
       className={clsx(
         'inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg px-2.5 text-sm font-medium transition-colors',
         active
-          ? 'bg-navy-900 text-white dark:bg-accent-600'
+          ? 'bg-brand text-white'
           : 'border border-muted bg-surface text-main hover:bg-surface-hover',
         disabled && 'cursor-not-allowed opacity-40 hover:bg-surface'
       )}

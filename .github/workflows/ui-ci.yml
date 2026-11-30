@@ -26,6 +26,13 @@ jobs:
           cache: 'npm'
           cache-dependency-path: 'ui/app/package-lock.json'
 
+      - name: Design system checks (palette lock, token contrast)
+        run: |
+          cd ui
+          npm ci
+          npm run lint:colors
+          npm run test:design
+
       - name: Install dependencies (ui/app)
         run: |
           cd ui/app
@@ -143,4 +150,59 @@ jobs:
         with:
           name: playwright-report
           path: ui/e2e/playwright-report
+          retention-days: 7
+
+      - name: Upload built site for the visual job
+        uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: ui/public
+          retention-days: 3
+
+  # Visual regression: key pages at 390 and 1440, light and dark, compared
+  # with ui/e2e/visual-baseline. Runs in the pinned Playwright image so the
+  # renders match `make ui-visual` on any machine.
+  visual:
+    runs-on: ubuntu-latest
+    needs: e2e
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble
+      options: --ipc=host
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Download built site
+        uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: ui/public
+
+      # The Pages Functions server-render list pages with the app's own
+      # components, so wrangler needs the app's dependencies to bundle them.
+      - name: Install e2e and app dependencies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          cd ui/e2e
+          npm ci
+          cd ../app
+          npm ci --ignore-scripts
+
+      - name: Compare screenshots
+        env:
+          CI: '1'
+          VISUAL: '1'
+          HOME: /root
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          cd ui/e2e
+          npx playwright test tests/visual.spec.ts
+
+      - name: Upload diffs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diffs
+          path: ui/e2e/test-results
           retention-days: 7

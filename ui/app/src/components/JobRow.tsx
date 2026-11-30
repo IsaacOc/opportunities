@@ -46,12 +46,12 @@ export function JobRow({ result }: { result: SearchResult }) {
             {result.title}
           </span>
           {expired && (
-            <span className="inline-flex shrink-0 items-center rounded-full bg-gray-500/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-gray-600 ring-1 ring-inset ring-gray-500/25 dark:text-gray-300">
+            <span className="inline-flex shrink-0 items-center rounded-full bg-secondary/15 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-secondary ring-1 ring-inset ring-muted-strong/25">
               {t('deadline.expired')}
             </span>
           )}
           {result.is_featured && !expired && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-accent-500/10 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-accent-700 ring-1 ring-accent-500/40 dark:text-accent-400">
+            <span className="inline-flex items-center gap-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-brand-ink ring-1 ring-brand/40">
               <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20">
                 <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
               </svg>
@@ -75,9 +75,7 @@ export function JobRow({ result }: { result: SearchResult }) {
             </span>
           )}
           {(result.applies_24h ?? 0) > 0 && (
-            <span className="text-accent-700 dark:text-accent-400">
-              · {result.applies_24h} applied
-            </span>
+            <span className="text-brand-ink">· {result.applies_24h} applied</span>
           )}
         </div>
       </div>

@@ -1,6 +1,6 @@
 ---
 title: "Tender"
-description: "Browse this Tender on Stawi CV."
+description: "Browse this Tender on {brand}."
 type: tender
 layout: single
 sitemap:

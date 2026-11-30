@@ -13,7 +13,10 @@ import {
 } from '../../ui/app/src/utils/labels';
 import { kindRoute } from '../../ui/app/src/utils/opportunityHref';
 
-export const SITE_NAME = 'Stawi CV';
+import brand from '../../ui/data/brand.json';
+
+/** Product name, from the one brand config (ui/data/brand.json). */
+export const SITE_NAME: string = brand.name;
 
 export interface JobSnapshot {
   schema_version?: number;
@@ -228,8 +231,8 @@ export function buildMeta(snap: JobSnapshot, canonical: string): PageMeta {
           .join(' ');
   const body = plainText(snap.description_html ?? snap.description ?? '');
   return {
-    title: `${heading} — ${SITE_NAME}`,
-    ogTitle: `${heading} · Stawi`,
+    title: `${heading} · ${SITE_NAME}`,
+    ogTitle: `${heading} · ${SITE_NAME}`,
     description: truncate(body ? `${lead}. ${body}` : `${lead}.`, 160),
     canonical,
   };
@@ -478,7 +481,7 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     '<article class="min-w-0 flex-1 xl:max-w-3xl xl:pr-2">',
     `<nav aria-label="Breadcrumb" class="text-sm text-secondary"><a href="/" class="hover:text-main">Home</a><span class="mx-1.5">/</span><a href="/${route.prefix}/" class="hover:text-main">${route.plural}</a></nav>`,
     expired
-      ? `<div class="mt-4 rounded-md border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900" role="status">${e(EXPIRED_TEXT[route.kind] ?? EXPIRED_TEXT.job!)}</div>`
+      ? `<div class="callout-warn mt-4" role="status">${e(EXPIRED_TEXT[route.kind] ?? EXPIRED_TEXT.job!)}</div>`
       : '',
     '<header class="mt-4 flex items-start gap-4">',
     logo && /^https:\/\//.test(logo)
@@ -509,9 +512,9 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     '<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-secondary">',
     emp ? `<span class="rounded-full bg-surface-muted px-2 py-0.5 text-xs">${e(emp)}</span>` : '',
     sen ? `<span class="rounded-full bg-surface-muted px-2 py-0.5 text-xs">${e(sen)}</span>` : '',
-    pay ? `<span class="font-medium text-accent-700 dark:text-accent-400">${e(pay)}</span>` : '',
+    pay ? `<span class="font-medium text-brand-ink">${e(pay)}</span>` : '',
     '</div>',
-    `<section class="prose prose-slate mt-8 max-w-none dark:prose-invert" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${descriptionHtml}</section>`,
+    `<section class="prose-job mt-8" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${descriptionHtml}</section>`,
     '</article>',
     '</div>',
     '</div>',

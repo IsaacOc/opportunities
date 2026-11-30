@@ -177,7 +177,7 @@ export default function OpportunityDetail() {
 
           {expired && (
             <div
-              className="mt-4 rounded-md border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900"
+              className="mt-4 rounded-md border border-warning/30 bg-warning-soft px-4 py-2 text-sm text-warning-ink"
               role="status"
             >
               {expiredMessage(snap.kind, t)}
