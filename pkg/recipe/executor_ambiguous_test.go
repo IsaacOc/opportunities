@@ -243,3 +243,74 @@ func TestSourceURLIsTheListingsOwnPage(t *testing.T) {
 	require.Len(t, items, 2)
 	assert.Equal(t, base+"/job/1", items[0].SourceURL)
 }
+
+// A window feed (the newest postings only) never ends a pass complete,
+// whatever its stored recipe's pagination says: a cursor crawl that would
+// end naturally is truncated as feed_window when list.window is set, and a
+// recipe on a known window-feed host is a window feed even without it.
+func TestCompleteness_WindowFeedIsNeverComplete(t *testing.T) {
+	pages := map[string]string{
+		"":   fmt.Sprintf(`{"jobs":[%s],"next":"c2"}`, apiJob(1)),
+		"c2": fmt.Sprintf(`{"jobs":[%s]}`, apiJob(2)),
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = fmt.Fprint(w, pages[req.URL.Query().Get("cur")])
+	}))
+	t.Cleanup(srv.Close)
+	cursor := Pagination{Mode: "cursor", Param: "cur", MaxPages: 10, Cursor: FieldExtractor{From: []string{"record"}, JSONPath: "$.next"}}
+
+	_, e, err := runAPI(t, srv, cursor)
+	require.NoError(t, err)
+	require.Empty(t, e.Truncation(), "the same crawl of a whole board is complete")
+
+	src := jobSource()
+	src.BaseURL = srv.URL
+	r := apiRecipe(cursor)
+	r.List.Window = true
+	e = NewExecutor(r, httptestFetcher{client: srv.Client()})
+	all, err := drain(t, e, src)
+	require.NoError(t, err)
+	assert.Len(t, all, 2)
+	assert.Equal(t, TruncatedFeedWindow, e.Truncation())
+
+	for _, tc := range []struct {
+		base, endpoint string
+		want           bool
+	}{
+		{"https://remoteok.com", "https://remoteok.com/api", true},
+		{"https://www.remoteok.com", "/api", true},
+		{"https://jobicy.com", "https://jobicy.com/api/v2/remote-jobs", true},
+		{"https://api.reliefweb.int/v2/jobs?filter[value]=KEN", "", true},
+		{"https://arbeitnow.com", "https://www.arbeitnow.com/api/job-board-api", false},
+		{"https://boards.greenhouse.io", "https://boards-api.greenhouse.io/v1/boards/{tenant}/jobs", false},
+	} {
+		r := apiRecipe(cursor)
+		r.List.Endpoint = tc.endpoint
+		assert.Equal(t, tc.want, r.WindowFeed(tc.base), "%s %s", tc.base, tc.endpoint)
+	}
+}
+
+// Host matching: the host or any subdomain of a window-feed domain (a
+// trailing dot ignored), and a base URL stored without a scheme; a look-alike
+// domain is not one. IsWindowSource classifies a stored source by its base
+// URL and stored recipe JSON.
+func TestWindowFeedHostMatching(t *testing.T) {
+	for host, want := range map[string]bool{
+		"https://remoteok.com":              true,
+		"https://remoteok.io/api":           true,
+		"https://www.remoteok.com.":         true,
+		"remoteok.com":                      true,
+		"https://feeds.jobicy.com/x":        true,
+		"https://api.reliefweb.int/v2/jobs": true,
+		"https://evilremoteok.com":          false,
+		"https://remoteok.com.evil.test":    false,
+		"https://reliefweb.int":             false,
+		"https://boards.greenhouse.io":      false,
+	} {
+		assert.Equal(t, want, IsWindowSource(host, ""), host)
+	}
+	assert.True(t, IsWindowSource("https://board.example.org", `{"list":{"mode":"api","window":true}}`))
+	assert.True(t, IsWindowSource("https://board.example.org", `{"list":{"mode":"api","endpoint":"https://remoteok.com/api"}}`))
+	assert.False(t, IsWindowSource("https://board.example.org", `{"list":{"mode":"api","endpoint":"/api"}}`))
+	assert.False(t, IsWindowSource("https://board.example.org", "{}"))
+}

@@ -32,8 +32,9 @@ The crawler takes no shortcuts round a site's signals:
   path plus query), cached per host for 24h (`CRAWL_RESPECT_ROBOTS`,
   default on). robots.txt itself is fetched paced on the host limiter.
 - **Terms.** Boards whose terms forbid automated collection are refused at
-  the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman and
-  BrighterMonday, every domain), and their seeds insert paused.
+  the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman,
+  BrighterMonday, LinkedIn and Indeed, every domain), and their seeds
+  insert paused.
 - **Pacing.** One request per host per `CRAWL_HOST_INTERVAL` (1s), raised
   per recipe with `delay_ms` (ReliefWeb 2s).
 - **robots.txt exemptions.** None. A narrow exemption for ReliefWeb's API
@@ -98,7 +99,16 @@ complete only when it saw the whole board. In the sitemap connector a
 detail page that answers 404 or 410 is a takedown; any other unproductive
 detail page (401, 403, 429, 5xx, a transport error, robots.txt, or a 200
 without a usable JobPosting) truncates the pass (`detail_fetch`). Workday
-never vouches for a whole board. In recipes, an empty page past the first
+never vouches for a whole board. A recipe whose listing endpoint returns
+only a window of the newest postings (`list.window`, set on the RemoteOK,
+Jobicy and ReliefWeb stock recipes; any recipe on remoteok.com,
+remoteok.io, jobicy.com or api.reliefweb.int, or a subdomain, is treated so
+whatever it says) is truncated as `feed_window` and never reconciled. The
+expiry sweep ignores a window-feed source's crawl history (only MaxAge
+applies), the worker supersedes any reconcile of one it is handed, and the
+crawler setup Job's data fixture marks such sources' runs recorded complete
+before this as `feed_window` and supersedes their open or parked
+reconciles. In recipes, an empty page past the first
 ends an HTML `next_link` or API `cursor` crawl as `ambiguous_end`, as
 `page_param` does, and so does an API cursor that does not advance.
 
