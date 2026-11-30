@@ -33,6 +33,9 @@ var moneyValidRe = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 var dateLayouts = []string{
 	time.RFC3339, "2006-01-02T15:04:05", "2006-01-02",
 	"02/01/2006", "01/02/2006", "January 2, 2006", "Jan 2, 2006", "2 January 2006",
+	// Java's Date.toString, which SAP SuccessFactors career sites print
+	// in their microdata ("Wed Nov 04 02:00:00 UTC 2026").
+	time.UnixDate,
 }
 
 var transformRegistry = map[string]transformFn{
@@ -69,6 +72,30 @@ var transformRegistry = map[string]transformFn{
 			return "", fmt.Errorf("parse_money: cannot parse %q as a number", s)
 		}
 		return stripped, nil
+	},
+	// country_code reads an ISO 3166-1 alpha-2 code from a location field
+	// (locale.LocationCountry: "ZA", "National, ZA", "SOKOTO (SKT), NG,
+	// 34269", "Kenya"; "Boston, MA" is the US, not Morocco). An unknown
+	// place is an error, so the field falls back.
+	"country_code": func(s string, _ transformCtx) (string, error) {
+		if cc := locale.LocationCountry(s); cc != "" {
+			return cc, nil
+		}
+		return "", fmt.Errorf("country_code: no country in %q", s)
+	},
+	// african_country is the African country a free text, or a page URL's
+	// path, names first (a country or a known town: "/job/Nairobi-National-
+	// Project-Coordinator-NOA/1/" → KE); an error when it names none, so
+	// the field falls back.
+	"african_country": func(s string, _ transformCtx) (string, error) {
+		if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Host != "" {
+			// A page URL: read its decoded path ("/job/Yaound%C3%A9-…").
+			s = u.Path
+		}
+		if cc := locale.AfricanCountryIn(s); cc != "" {
+			return cc, nil
+		}
+		return "", fmt.Errorf("african_country: no African place in %q", s)
 	},
 	// infer_country maps a free-text location ("Lagos, Nigeria", "Remote,
 	// Kenya") onto an ISO 3166-1 alpha-2 code; an unknown place is an

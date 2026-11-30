@@ -126,6 +126,11 @@ func TestAfricanCoverageSeedsArePaced(t *testing.T) {
 		filepath.Join(repoSeedsDir, "africa", "myjobmag-sitemaps.json"),
 		filepath.Join(repoSeedsDir, "ngo", "reliefweb.json"),
 		filepath.Join(repoSeedsDir, "ats", "greenhouse-africa.json"),
+		filepath.Join(repoSeedsDir, "africa", "ea-boards.json"),
+		filepath.Join(repoSeedsDir, "ats", "successfactors-africa.json"),
+		filepath.Join(repoSeedsDir, "ats", "employers-africa.json"),
+		filepath.Join(repoSeedsDir, "ats", "icims-africa.json"),
+		filepath.Join(repoSeedsDir, "africa", "west-southern-boards.json"),
 	}
 	for _, f := range files {
 		raw, err := os.ReadFile(f) //nolint:gosec // repo fixture
@@ -139,7 +144,10 @@ func TestAfricanCoverageSeedsArePaced(t *testing.T) {
 			require.NotNil(t, rec)
 			require.GreaterOrEqualf(t, rec.List.Pagination.DelayMs, 1000, "%s: recipe %s must pace its host", f, e.Recipe)
 			require.GreaterOrEqualf(t, e.CrawlIntervalSec, 12*3600, "%s: crawl interval below the 12h floor", e.BaseURL)
-			if e.SourceType != domain.SourceAPI {
+			// A multi-country board (an api feed, or a global employer's
+			// board the Africa filter narrows) takes each listing's own
+			// country; a single-country board names it.
+			if e.SourceType != domain.SourceAPI && rec.List.LocationFilter == "" && rec.List.LinkFilter == "" {
 				require.Regexpf(t, isoCountry, e.Country, "%s: country", e.BaseURL)
 			}
 		}

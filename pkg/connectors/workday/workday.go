@@ -270,6 +270,12 @@ func (it *iter) Next(ctx context.Context) bool {
 
 	it.jobs = it.jobs[:0]
 	for _, p := range page.JobPostings {
+		if listedOutsideAfrica(p.LocationsText) {
+			// Its detail would be dropped by africaEligible: a global
+			// board (Diageo, Maersk) would otherwise cost one detail
+			// request per posting to keep a handful.
+			continue
+		}
 		opp, derr := it.detail(ctx, p.ExternalPath, p.Title, p.LocationsText)
 		it.detailFetches++
 		if derr != nil {
@@ -466,6 +472,46 @@ func (it *iter) Completeness() (bool, string) {
 func (it *iter) Exhausted() bool {
 	return (it.total >= 0 && it.offset >= it.total) || it.offset >= maxOffset
 }
+
+// listedOutsideAfrica reports a list row whose one location names a
+// country outright, outside Africa and not remote ("London, England",
+// "Antalya, Turkey"). A row with several places shows "2 Locations", and a
+// bare city names no country, so both are read in full; so is a remote
+// row, which the detail may open to Africa.
+func listedOutsideAfrica(locationsText string) bool {
+	code := listCountry(locationsText)
+	if code == "" || locale.IsAfrican(code) {
+		return false
+	}
+	eligible, _ := locale.AfricaMatch(locationsText, "")
+	return !eligible && !remoteText.MatchString(locationsText)
+}
+
+// listCountry is the country a list row's location names outright: as a
+// whole segment ("Paris, France"), or as the first or last part of a
+// Workday hierarchy written with commas or dashes, by name or ISO-3 code
+// ("USA - Kansas - Lenexa", "BEL - Brussels", "USA, California,
+// Sacramento, 95834"). Two-letter parts never count: they collide with
+// state codes ("Boston, MA").
+func listCountry(text string) string {
+	if code := locale.ExplicitCountry(text); code != "" {
+		return code
+	}
+	parts := strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == '-' || r == '–' })
+	if len(parts) < 2 {
+		return ""
+	}
+	for _, p := range []string{parts[0], parts[len(parts)-1]} {
+		if p = strings.TrimSpace(p); len(p) >= 3 {
+			if code := locale.CountryCode(p); code != "" {
+				return code
+			}
+		}
+	}
+	return ""
+}
+
+var remoteText = regexp.MustCompile(`(?i)\b(remote|anywhere|worldwide|home[- ]?based|virtual)\b`)
 
 // africaEligible keeps the postings someone in Africa can take: located in
 // an African country, or remote and open to Africa (locale.AfricaEligible),

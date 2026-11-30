@@ -40,6 +40,11 @@ type FieldExtractor struct {
 	Prefix    string        `json:"prefix,omitempty"`
 	Transform TransformList `json:"transform,omitempty"`
 	Required  bool          `json:"required,omitempty"`
+	// Label, when set, drops a leading "<Label>:" (any case, spaces
+	// around the colon) from the resolved value, for boards that print
+	// their fields as labelled lines ("Employer: KCB Bank"). Only that
+	// label is removed: a value that does not start with it is kept whole.
+	Label string `json:"label,omitempty"`
 	// Join, when set, reads a "record" JSON path that resolves to a list
 	// of plain values as one value joined by Join (Himalayas'
 	// locationRestrictions: ["Kenya", "Uganda"] → "Kenya; Uganda").
@@ -163,6 +168,22 @@ type ListRule struct {
 	// employers hire mostly elsewhere (a US-only tenant would otherwise
 	// flood the catalogue). Empty: keep everything.
 	LocationFilter string `json:"location_filter,omitempty"`
+	// SitemapPattern (sitemap mode, optional) is a substring a nested
+	// sitemap's URL must contain to be read: a WordPress index lists page,
+	// post and taxonomy sitemaps beside the job ones, and the job
+	// sitemaps split into job_listing-sitemap2.xml and so on past 1,000
+	// entries, so pointing at the index with "job_listing-sitemap" reads
+	// every job sitemap and nothing else.
+	SitemapPattern string `json:"sitemap_pattern,omitempty"`
+	// LinkFilter pre-filters a sitemap's job URLs before their pages are
+	// fetched. "africa": only URLs whose path names an African country or
+	// town (locale.NamesAfricanPlace) are read; for global boards that put
+	// the place in the URL slug (Accor, Standard Chartered), where reading
+	// every page to keep a few dozen would cost thousands of requests. The
+	// pages read still go through LocationFilter. A pass reads every URL
+	// the filter keeps, so it stays complete for the listings the source
+	// holds. Sitemap mode only.
+	LinkFilter string `json:"link_filter,omitempty"`
 	// LocationKeepUnknown lists tenants (or "*" for the source) of African
 	// employers whose listings the location filter keeps when their
 	// location is not recognised at all (a small town, "Countries of
@@ -322,6 +343,9 @@ func (r *Recipe) Validate() error {
 	}
 	if !validListMode[r.List.Mode] {
 		errs = append(errs, fmt.Errorf("list.mode %q is invalid", r.List.Mode))
+	}
+	if f := r.List.LinkFilter; f != "" && (f != LocationFilterAfrica || r.List.Mode != "sitemap") {
+		errs = append(errs, fmt.Errorf("list.link_filter %q: only %q, in sitemap mode", f, LocationFilterAfrica))
 	}
 	if f := r.List.LocationFilter; f != "" && f != LocationFilterAfrica {
 		errs = append(errs, fmt.Errorf("list.location_filter %q is not one of: %s", f, LocationFilterAfrica))

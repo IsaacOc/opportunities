@@ -1,6 +1,7 @@
 package recipe
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -39,4 +40,29 @@ func (r *Recipe) keepsUnknown(tenant string) bool {
 		}
 	}
 	return false
+}
+
+// linkKept applies the recipe's sitemap link filter to a job URL: with
+// "africa", only a URL whose path names an African place is read. An
+// unparseable URL is judged on its whole text.
+func (r *Recipe) linkKept(raw string) bool {
+	if r.List.LinkFilter != LocationFilterAfrica {
+		return true
+	}
+	path := raw
+	if u, err := url.Parse(raw); err == nil {
+		path = u.Path
+	}
+	if !locale.NamesAfricanPlace(path) {
+		return false
+	}
+	// A slug that also names a place the rules pin outside Africa, and
+	// nothing they read as African, is that place: "hotel-chadstone-
+	// melbourne-mgallery-collection-chad" is Melbourne, its last word a
+	// truncated "Chadstone", not Chad.
+	words := strings.NewReplacer("-", " ", "_", " ", "/", " ").Replace(path)
+	if c := locale.InferCountry(words); c != "" && !locale.IsAfrican(c) {
+		return false
+	}
+	return true
 }

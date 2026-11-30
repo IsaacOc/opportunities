@@ -757,11 +757,16 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	pat := e.recipe.List.LinkPattern
 	seen := map[string]bool{}
 	var out []string
+	filteredOut := 0 // job URLs list.link_filter left out
 	add := func(u string) {
 		if u == "" || seen[u] || !sameHost(src.BaseURL, u) {
 			return
 		}
 		if pat != "" && !strings.Contains(u, pat) {
+			return
+		}
+		if !e.recipe.linkKept(u) {
+			filteredOut++
 			return
 		}
 		seen[u] = true
@@ -808,6 +813,9 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 		}
 		for _, loc := range locs {
 			if isSitemapURL(loc) {
+				if sp := e.recipe.List.SitemapPattern; sp != "" && !strings.Contains(loc, sp) {
+					continue // another kind of sitemap (pages, posts, taxonomies)
+				}
 				subs, err := e.fetchLocs(ctx, loc)
 				if err != nil {
 					if herr := failed(err, false); herr != nil {
@@ -825,6 +833,13 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	// The host is closed only when every root is.
 	if closedRoots > 0 && closedRoots == len(roots) {
 		return nil, fmt.Errorf("sitemap: every root sitemap: %w", closedErr)
+	}
+	if len(out) == 0 && filteredOut > 0 && firstErr == nil {
+		// Every sitemap was read and listed jobs, none of them in the
+		// market: an empty pass, not a failure. It observes nothing, so
+		// it never reconciles (jobqueue.ErrNothingObserved); the source's
+		// listings age out by their deadline or MaxAge.
+		return nil, nil
 	}
 	if len(out) == 0 {
 		if firstErr != nil {
@@ -895,10 +910,25 @@ func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) ([]string, 
 	for _, m := range locRe.FindAllStringSubmatch(string(body), -1) {
 		out = append(out, strings.TrimSpace(html.UnescapeString(m[1])))
 	}
+	if len(out) == 0 && rssRe.Match(body) {
+		// Some career sites serve their sitemap as an RSS feed of every
+		// open job (Nedbank's SuccessFactors /sitemap.xml): each item's
+		// <link> is a job page.
+		for _, item := range itemRe.FindAllSubmatch(body, -1) {
+			if m := linkRe.FindSubmatch(item[1]); m != nil {
+				out = append(out, strings.TrimSpace(html.UnescapeString(string(m[1]))))
+			}
+		}
+	}
 	return out, nil
 }
 
-var locRe = regexp.MustCompile(`(?s)<loc>\s*(.*?)\s*</loc>`)
+var (
+	locRe  = regexp.MustCompile(`(?s)<loc>\s*(.*?)\s*</loc>`)
+	rssRe  = regexp.MustCompile(`(?i)<rss[\s>]`)
+	itemRe = regexp.MustCompile(`(?s)<item>(.*?)</item>`)
+	linkRe = regexp.MustCompile(`(?s)<link>\s*(.*?)\s*</link>`)
+)
 
 func isSitemapURL(u string) bool {
 	l := strings.ToLower(u)
