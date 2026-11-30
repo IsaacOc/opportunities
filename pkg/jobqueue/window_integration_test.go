@@ -3,15 +3,18 @@
 package jobqueue_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/rs/xid"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
 
 func (d *dualDB) setBaseURL(t *testing.T, id, base string) {
@@ -104,4 +107,133 @@ func (d *dualDB) countCrawl(t *testing.T, q string) int64 {
 	var n int64
 	require.NoError(t, d.crawl.Raw(q).Scan(&n).Error)
 	return n
+}
+
+// A source a seed retirement paused is not coming back: its listings stay
+// up until they age out by MaxAge. A source an operator paused keeps its
+// listings (its staleness is the source's state, not the listings').
+func TestExpireStale_RetiredSourcesAgeOut(t *testing.T) {
+	d := newDualDB(t)
+	now := time.Now().UTC()
+	for _, id := range []string{"retired", "operator"} {
+		d.addSource(t, id, domain.SourceActive)
+		d.observe(t, id, "old-"+id, "c-old-"+id, now.Add(-40*day))
+		d.observe(t, id, "new-"+id, "c-new-"+id, now.Add(-2*day))
+	}
+	d.retire(t, "retired")
+	require.NoError(t, d.sources().PauseSource(d.ctx, "operator"))
+	d.expire(t, jobqueue.ExpiryPolicy{MaxAge: 30 * day})
+	h, _ := d.hidden(t, "c-old-retired")
+	require.True(t, h, "a retired source's listing ages out")
+	h, _ = d.hidden(t, "c-new-retired")
+	require.False(t, h, "until then it stays up")
+	h, _ = d.hidden(t, "c-old-operator")
+	require.False(t, h, "an operator's pause keeps the listings")
+}
+
+// All of a retired source's listings reach MaxAge together; the fraction
+// breaker would park it for ever (and log an Error every sweep). It drains
+// instead: at most MaxRows per sweep, oldest first, never parked.
+func TestExpireStale_RetiredSourceDrainsPastTheBreaker(t *testing.T) {
+	d := newDualDB(t)
+	now := time.Now().UTC()
+	d.addSource(t, "retired", domain.SourceActive)
+	for i := 0; i < 12; i++ {
+		d.observe(t, "retired", fmt.Sprintf("old-%d", i), fmt.Sprintf("c-old-%d", i), now.Add(-40*day-time.Duration(i)*time.Hour))
+	}
+	d.retire(t, "retired")
+	p := jobqueue.ExpiryPolicy{MaxAge: 30 * day, MaxRows: 5, MinRows: 2, MaxFraction: 0.3}
+	hiddenCount := func() int {
+		n := 0
+		for i := 0; i < 12; i++ {
+			if h, _ := d.hidden(t, fmt.Sprintf("c-old-%d", i)); h {
+				n++
+			}
+		}
+		return n
+	}
+	for sweep, want := range []int{5, 10, 12, 12} {
+		got := d.expire(t, p)
+		require.False(t, got["retired"].Parked, "sweep %d: never parked", sweep+1)
+		require.Equal(t, want, hiddenCount(), "sweep %d", sweep+1)
+	}
+	h, _ := d.hidden(t, "c-old-11")
+	require.True(t, h, "the oldest went first")
+}
+
+func (d *dualDB) sources() *repository.SourceRepository {
+	return repository.NewSourceRepository(func(context.Context, bool) *gorm.DB { return d.crawl })
+}
+
+// retire applies a seed retirement to the source, as the setup Job does.
+func (d *dualDB) retire(t *testing.T, id string) {
+	t.Helper()
+	var src domain.Source
+	require.NoError(t, d.crawl.Where("id = ?", id).First(&src).Error)
+	ok, err := repository.NewSeedRetirementRepository(func(context.Context, bool) *gorm.DB { return d.crawl }).
+		ApplyOnce(d.ctx, "remote-feeds-2026-12", src.Type, src.BaseURL, time.Now().UTC())
+	require.NoError(t, err)
+	require.True(t, ok)
+}
+
+// The reviewer's case: a retired source an operator brought back, then
+// paused again (or a health pause), is no longer retired: its listings are
+// kept, not drained. Any status change clears the retirement's marker.
+func TestExpireStale_ReEnabledThenPausedSourceKeepsItsListings(t *testing.T) {
+	d := newDualDB(t)
+	now := time.Now().UTC()
+	for _, id := range []string{"op-pause", "health-pause"} {
+		d.addSource(t, id, domain.SourceActive)
+		d.observe(t, id, "old-"+id, "c-old-"+id, now.Add(-40*day))
+		d.retire(t, id)
+		require.NoError(t, d.sources().EnableSource(d.ctx, id))
+	}
+	require.NoError(t, d.sources().PauseSource(d.ctx, "op-pause"))
+	require.NoError(t, d.sources().RecordFailure(d.ctx, "health-pause", 0, 5))
+	for _, id := range []string{"op-pause", "health-pause"} {
+		var st string
+		require.NoError(t, d.crawl.Raw(`SELECT status FROM sources WHERE id = ?`, id).Scan(&st).Error)
+		require.Equal(t, "paused", st, id)
+	}
+	d.expire(t, jobqueue.ExpiryPolicy{MaxAge: 30 * day})
+	for _, id := range []string{"op-pause", "health-pause"} {
+		h, _ := d.hidden(t, "c-old-"+id)
+		require.False(t, h, "%s: no longer retired, its listings are kept", id)
+	}
+}
+
+// Equal last sightings (a whole board seen in one crawl) still drain: the
+// chunk is taken by sighting, then id. The admin preview reports the same
+// sweep (drained, not parked).
+func TestExpireStale_RetiredSourceDrainsTiesAndPreviewAgrees(t *testing.T) {
+	d := newDualDB(t)
+	seen := time.Now().UTC().Add(-40 * day)
+	d.addSource(t, "retired", domain.SourceActive)
+	for i := 0; i < 12; i++ {
+		d.observe(t, "retired", fmt.Sprintf("tie-%d", i), fmt.Sprintf("c-tie-%02d", i), seen)
+	}
+	d.retire(t, "retired")
+	p := jobqueue.ExpiryPolicy{MaxAge: 30 * day, MaxRows: 5, MinRows: 2, MaxFraction: 0.3}
+
+	preview, err := d.store.PreviewExpiry(d.ctx, p, time.Now())
+	require.NoError(t, err)
+	require.Len(t, preview, 1)
+	require.True(t, preview[0].Drained)
+	require.False(t, preview[0].Parked)
+	require.EqualValues(t, 5, preview[0].WouldExpire)
+
+	hiddenCount := func() int {
+		n := 0
+		for i := 0; i < 12; i++ {
+			if h, _ := d.hidden(t, fmt.Sprintf("c-tie-%02d", i)); h {
+				n++
+			}
+		}
+		return n
+	}
+	for sweep, want := range []int{5, 10, 12} {
+		got := d.expire(t, p)
+		require.False(t, got["retired"].Parked)
+		require.Equal(t, want, hiddenCount(), "sweep %d", sweep+1)
+	}
 }

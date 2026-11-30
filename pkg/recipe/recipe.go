@@ -40,6 +40,11 @@ type FieldExtractor struct {
 	Prefix    string        `json:"prefix,omitempty"`
 	Transform TransformList `json:"transform,omitempty"`
 	Required  bool          `json:"required,omitempty"`
+	// Join, when set, reads a "record" JSON path that resolves to a list
+	// of plain values as one value joined by Join (Himalayas'
+	// locationRestrictions: ["Kenya", "Uganda"] → "Kenya; Uganda").
+	// Without it a list resolves to nothing, as before.
+	Join string `json:"join,omitempty"`
 }
 
 // UnmarshalJSON accepts the canonical object form AND the bare-string shorthand
@@ -149,6 +154,20 @@ type ListRule struct {
 	// never reconciled. Known window feeds are treated so whatever a
 	// stored recipe says (Executor.windowFeed).
 	Window bool `json:"window,omitempty"`
+	// LocationFilter keeps only the listings a market can apply to.
+	// "africa": listings located in an African country (by their location
+	// or anchor country), or remote roles open to Africa ("Remote",
+	// "Anywhere", "Worldwide", "Remote - EMEA", "Remote, Africa"); a role
+	// tied to another country or region ("Remote, US", "Remote - Europe")
+	// or with no usable location is dropped. For global ATS boards whose
+	// employers hire mostly elsewhere (a US-only tenant would otherwise
+	// flood the catalogue). Empty: keep everything.
+	LocationFilter string `json:"location_filter,omitempty"`
+	// LocationKeepUnknown lists tenants (or "*" for the source) of African
+	// employers whose listings the location filter keeps when their
+	// location is not recognised at all (a small town, "Countries of
+	// Operations", none): such an employer hires where it operates.
+	LocationKeepUnknown []string `json:"location_keep_unknown,omitempty"`
 	// DetailPattern (optional, a Go regular expression) matches the URL of
 	// a job-detail page. A page that gives no usable listing is reported
 	// to the crawl only when it matches; one that does not (a category or
@@ -303,6 +322,9 @@ func (r *Recipe) Validate() error {
 	}
 	if !validListMode[r.List.Mode] {
 		errs = append(errs, fmt.Errorf("list.mode %q is invalid", r.List.Mode))
+	}
+	if f := r.List.LocationFilter; f != "" && f != LocationFilterAfrica {
+		errs = append(errs, fmt.Errorf("list.location_filter %q is not one of: %s", f, LocationFilterAfrica))
 	}
 	if r.List.DetailPattern != "" {
 		if _, err := regexp.Compile(r.List.DetailPattern); err != nil {

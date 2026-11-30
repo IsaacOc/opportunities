@@ -74,14 +74,50 @@ func (c *Client) fetchRobots(ctx context.Context, robotsURL string) ([]byte, int
 	if err := waitRetryLimit(ctx, robotsURL); err != nil {
 		return nil, 0, err
 	}
-	body, status, _, err := c.doRequest(ctx, http.MethodGet, robotsURL, nil, nil)
+	// A 429 is the host asking the crawler to slow down (Workday answers a
+	// burst that way, robots.txt included): back off with jitter, honouring
+	// Retry-After, and ask again a few times before the cache records the
+	// host as rate-limited for a while.
+	var (
+		body   []byte
+		status int
+		err    error
+	)
+	for attempt := 0; attempt < robotsRateLimitAttempts; attempt++ {
+		var hdr http.Header
+		body, status, hdr, err = c.doRequest(ctx, http.MethodGet, robotsURL, nil, nil)
+		if err != nil || status != http.StatusTooManyRequests || attempt == robotsRateLimitAttempts-1 {
+			break
+		}
+		wait := computeBackoff(attempt + 1)
+		if hdr != nil {
+			wait = max(wait, min(parseRetryAfter(hdr.Get("Retry-After"), time.Now()), robotsMaxRetryAfter))
+		}
+		select {
+		case <-ctx.Done():
+			return nil, 0, ctx.Err()
+		case <-time.After(wait):
+		}
+		if err := waitRetryLimit(ctx, robotsURL); err != nil {
+			return nil, 0, err
+		}
+	}
 	return body, status, err
 }
+
+const (
+	// robotsRateLimitAttempts is how often a robots.txt answering 429 is
+	// asked for in one go.
+	robotsRateLimitAttempts = 3
+	// robotsMaxRetryAfter caps the Retry-After honoured within one robots.txt
+	// read; a longer one is left to the cache's rate-limited period.
+	robotsMaxRetryAfter = 30 * time.Second
+)
 
 // checkRobots returns robots.ErrDisallowed (wrapped) for a URL the host
 // forbids; nil when robots are not enforced or the URL is allowed.
 func (c *Client) checkRobots(ctx context.Context, url string) error {
-	if c.robots == nil {
+	if c.robots == nil || robotsExempt(url) {
 		return nil
 	}
 	ok, err := c.robots.Allowed(ctx, url)
@@ -90,6 +126,11 @@ func (c *Client) checkRobots(ctx context.Context, url string) error {
 	}
 	if !ok {
 		return fmt.Errorf("%s: %w", url, robots.ErrDisallowed)
+	}
+	// Honour the host's Crawl-delay (capped at robots.MaxCrawlDelay) from
+	// the next request on: the limiter the caller paces with slows down.
+	if d := c.robots.CrawlDelay(ctx, url); d > 0 {
+		slowHost(ctx, url, d)
 	}
 	return nil
 }
@@ -208,6 +249,10 @@ func (c *Client) send(ctx context.Context, method, url string, reqBody []byte, h
 		if hdr != nil {
 			ra = parseRetryAfter(hdr.Get("Retry-After"), time.Now())
 		}
+		if errors.Is(err, ErrExemptRedirect) || errors.Is(err, crawlpolicy.ErrTermsForbidden) {
+			// A refused redirect is the site's answer, not a network fault.
+			return nil, status, err
+		}
 		if err != nil {
 			// Network-level error — retry.
 			lastErr = err
@@ -226,11 +271,20 @@ func (c *Client) send(ctx context.Context, method, url string, reqBody []byte, h
 		retryAfter = ra
 		if retryAfter > maxRetryAfter {
 			return nil, status, fmt.Errorf("%s: HTTP %d, Retry-After %s exceeds %s: %w",
-				url, status, retryAfter, maxRetryAfter, lastErr)
+				url, status, retryAfter, maxRetryAfter, rateLimitedErr(status, lastErr))
 		}
 	}
 
-	return nil, lastStatus, fmt.Errorf("all %d attempts failed for %s: %w", maxAttempts, url, lastErr)
+	return nil, lastStatus, fmt.Errorf("all %d attempts failed for %s: %w", maxAttempts, url, rateLimitedErr(lastStatus, lastErr))
+}
+
+// rateLimitedErr marks a final 429 as crawlpolicy.ErrRateLimited, so the
+// crawl backs off instead of failing.
+func rateLimitedErr(status int, err error) error {
+	if status == http.StatusTooManyRequests {
+		return fmt.Errorf("%w: %w", crawlpolicy.ErrRateLimited, err)
+	}
+	return err
 }
 
 // parseRetryAfter reads a Retry-After header: delay-seconds or an HTTP-date.
@@ -273,6 +327,11 @@ func (c *Client) doRequest(ctx context.Context, method, url string, reqBody []by
 		return nil, 0, nil, fmt.Errorf("do request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	// Whatever doer is used: a robots-exempt request answered from
+	// somewhere the exemption does not cover is not used.
+	if robotsExempt(url) && resp.Request != nil && resp.Request.URL != nil && !robotsExempt(resp.Request.URL.String()) {
+		return nil, resp.StatusCode, resp.Header, fmt.Errorf("%s: %w", url, ErrExemptRedirect)
+	}
 
 	// 32MB cap. Single-page ATS APIs return the whole board in one JSON
 	// response — boards.greenhouse.io/coupang measures 14.5MB with

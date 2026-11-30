@@ -41,13 +41,16 @@ const (
 // Truncation reasons: why a crawl did not observe the whole board. The empty
 // reason means complete (pagination ended naturally, nothing was skipped).
 const (
-	TruncatedMaxPages      = "max_pages"
-	TruncatedTenantFailed  = "tenant_failed"
-	TruncatedDetailFetch   = "detail_fetch_failed"
-	TruncatedCrossHostNext = "cross_host_next"
-	TruncatedNextURL       = "next_url_invalid"
-	TruncatedUnpaginated   = "unpaginated_listing"
-	TruncatedSitemapFetch  = "sitemap_fetch_failed"
+	TruncatedMaxPages     = "max_pages"
+	TruncatedTenantFailed = "tenant_failed"
+	// TruncatedTenantsChanged: the tenant list changed between slices of a
+	// multi-tenant crawl.
+	TruncatedTenantsChanged = "tenants_changed"
+	TruncatedDetailFetch    = "detail_fetch_failed"
+	TruncatedCrossHostNext  = "cross_host_next"
+	TruncatedNextURL        = "next_url_invalid"
+	TruncatedUnpaginated    = "unpaginated_listing"
+	TruncatedSitemapFetch   = "sitemap_fetch_failed"
 	// TruncatedPageClosed: a page after the first is closed to the crawler
 	// by robots.txt or the site's terms; the pass stops there.
 	TruncatedPageClosed = "page_closed"
@@ -72,7 +75,9 @@ const (
 // ErrRateLimited is returned when a page answered 429 after the HTTP client's
 // own retries: the slice ends with an error and the run is retried later from
 // this page, instead of the crawl ending as if the board were done.
-var ErrRateLimited = errors.New("recipe: rate limited")
+// It wraps crawlpolicy.ErrRateLimited, so the crawl backs off rather than
+// failing.
+var ErrRateLimited = fmt.Errorf("recipe: rate limited: %w", crawlpolicy.ErrRateLimited)
 
 // ErrAuthorizationPending is an api page refused because the key or appname
 // the recipe sends is not (yet) authorised: a 401, or a 403 whose body says
@@ -118,6 +123,11 @@ func effectiveMaxPages(p Pagination) int {
 
 // pageFingerprint identifies a page by the records (or detail URLs) on it, so
 // an endpoint that ignores the page parameter is detected on its first repeat.
+// tenantsFingerprint identifies a multi-tenant recipe's tenant list.
+func tenantsFingerprint(tenants []string) string {
+	return pageFingerprint(append([]string{"tenants"}, tenants...))
+}
+
 func pageFingerprint(keys []string) string {
 	if len(keys) == 0 {
 		return ""
@@ -333,7 +343,12 @@ type htmlPageResult struct {
 
 // isRateLimited reports a 429, whether the fetcher returned it as an error
 // (after its own retries) or as a plain status.
-func isRateLimited(status int) bool { return status == 429 }
+//
+// A robots.txt the host answers with 429 counts too (the fetch fails with
+// crawlpolicy.ErrRateLimited before the page is asked for).
+func isRateLimited(status int, err error) bool {
+	return status == 429 || errors.Is(err, crawlpolicy.ErrRateLimited)
+}
 
 // htmlPage fetches one listing page, enumerates detail URLs via the recipe's
 // ItemSelector + Link, fetches each same-host detail page, and builds an
@@ -347,7 +362,7 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 	var r htmlPageResult
 	var err error
 	r.raw, r.status, err = e.fetch(ctx, listURL)
-	if isRateLimited(r.status) {
+	if isRateLimited(r.status, err) {
 		return r, fmt.Errorf("%w: listing %s", ErrRateLimited, listURL)
 	}
 	if err != nil {
@@ -384,7 +399,7 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 		}
 		attempted++
 		body, st, ferr := e.fetch(ctx, du)
-		if isRateLimited(st) {
+		if isRateLimited(st, ferr) {
 			return r, fmt.Errorf("%w: detail %s", ErrRateLimited, du)
 		}
 		if ferr != nil || st < 200 || st >= 300 {
@@ -542,6 +557,22 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 		items, raw, status, next, done, err = e.htmlPaged(ctx, src, st)
 	}
 	next.truncated = e.truncated
+	if e.recipe.List.LocationFilter != "" && len(items) > 0 {
+		tenant := ""
+		if tenants := e.recipe.List.Tenants; len(tenants) > 0 {
+			// One page is one tenant: the page this call read.
+			if i := max(st.page, 1) - 1; i < len(tenants) {
+				tenant = tenants[i]
+			}
+		}
+		kept := items[:0]
+		for _, it := range items {
+			if e.recipe.keepForMarket(it, tenant) {
+				kept = append(kept, it)
+			}
+		}
+		items = kept
+	}
 	return items, raw, status, next, done, err
 }
 
@@ -554,6 +585,7 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 var windowFeedHosts = []string{
 	"remoteok.com",
 	"remoteok.io",
+	"himalayas.app",
 	"jobicy.com",
 	"api.reliefweb.int",
 }
@@ -675,7 +707,7 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 			return items, nil, 200, at(start + k), false, nil
 		}
 		body, status, ferr := e.fetch(ctx, u)
-		if isRateLimited(status) {
+		if isRateLimited(status, ferr) {
 			return items, nil, status, at(start + k), false, fmt.Errorf("%w: %s", ErrRateLimited, u)
 		}
 		if ferr != nil || status < 200 || status >= 300 {
@@ -746,6 +778,12 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	closedRoots := 0
 	var closedErr error
 	failed := func(err error, root bool) error {
+		// A host rate-limiting the crawler (robots.txt or a sitemap
+		// answering 429) ends the slice for a back-off; the pass resumes
+		// later rather than going on without those sitemaps.
+		if isRateLimited(0, err) {
+			return fmt.Errorf("%w: %w", ErrRateLimited, err)
+		}
 		e.markTruncated(TruncatedSitemapFetch)
 		if firstErr == nil {
 			firstErr = err
@@ -949,6 +987,15 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 	// turn, skipping dead ones (a 404 board doesn't fail the whole
 	// platform source), until the tenant list is exhausted.
 	if tenants := e.recipe.List.Tenants; len(tenants) > 0 {
+		// The state names the tenant by its index: a list changed between
+		// slices (a stock recipe refreshed mid-run, tenants added or
+		// reordered) may skip or repeat tenants, so the pass cannot vouch
+		// for every board. A resumed state from before the fingerprint
+		// existed cannot tell either.
+		tfp := tenantsFingerprint(tenants)
+		if st.page > 1 && st.fp != tfp {
+			e.markTruncated(TruncatedTenantsChanged)
+		}
 		if pg > len(tenants) {
 			return nil, nil, 200, PageState{}, true, nil
 		}
@@ -963,9 +1010,9 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 			util.Log(ctx).WithError(perr).WithField("tenant", tenant).
 				Warn("recipe.api: tenant failed; skipping")
 			e.markTruncated(TruncatedTenantFailed)
-			return nil, raw, status, PageState{page: pg + 1}, done, nil
+			return nil, raw, status, PageState{page: pg + 1, fp: tfp}, done, nil
 		}
-		return items, raw, status, PageState{page: pg + 1}, done, nil
+		return items, raw, status, PageState{page: pg + 1, fp: tfp}, done, nil
 	}
 
 	// Politeness: every fetch waits on the per-host limiter (delay_ms is
@@ -987,7 +1034,7 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 		// A 429 that survived the HTTP client's retries: end the slice with
 		// an error so the run is retried later from this page. Ending
 		// "done" would make the partial crawl look complete.
-		if status == 429 {
+		if isRateLimited(status, err) {
 			return nil, raw, status, PageState{}, false, fmt.Errorf("%w: %w", ErrRateLimited, err)
 		}
 		return nil, raw, status, PageState{}, true, err
@@ -1062,7 +1109,7 @@ func (e *Executor) htmlPaged(ctx context.Context, src domain.Source, st PageStat
 		return nil, raw, status, PageState{}, true, nil
 	}
 	if err != nil {
-		if errors.Is(err, ErrRateLimited) {
+		if errors.Is(err, crawlpolicy.ErrRateLimited) {
 			return nil, raw, status, PageState{}, false, err
 		}
 		return nil, raw, status, PageState{}, true, err

@@ -154,17 +154,20 @@ type descriptor struct {
 
 type detailResponse struct {
 	JobPostingInfo struct {
-		ID             string     `json:"id"`
-		Title          string     `json:"title"`
-		JobDescription string     `json:"jobDescription"`
-		Location       string     `json:"location"`
-		StartDate      string     `json:"startDate"`
-		EndDate        string     `json:"endDate"`
-		TimeType       string     `json:"timeType"`
-		JobReqID       string     `json:"jobReqId"`
-		RemoteType     string     `json:"remoteType"`
-		ExternalURL    string     `json:"externalUrl"`
-		Country        descriptor `json:"country"`
+		ID             string `json:"id"`
+		Title          string `json:"title"`
+		JobDescription string `json:"jobDescription"`
+		Location       string `json:"location"`
+		// AdditionalLocations are the posting's other places, when it
+		// names several ("Nairobi, Kenya" beside a primary elsewhere).
+		AdditionalLocations []string   `json:"additionalLocations"`
+		StartDate           string     `json:"startDate"`
+		EndDate             string     `json:"endDate"`
+		TimeType            string     `json:"timeType"`
+		JobReqID            string     `json:"jobReqId"`
+		RemoteType          string     `json:"remoteType"`
+		ExternalURL         string     `json:"externalUrl"`
+		Country             descriptor `json:"country"`
 		// JobRequisitionLocation carries the country when a posting
 		// lists no location of its own ("various locations").
 		JobRequisitionLocation struct {
@@ -274,6 +277,15 @@ func (it *iter) Next(ctx context.Context) bool {
 				it.err = ctx.Err()
 				return false
 			}
+			if errors.Is(derr, crawlpolicy.ErrRateLimited) {
+				// Workday answers a burst with 429 (robots.txt included):
+				// end the slice here, without advancing past this page, so
+				// the run backs off and re-reads the page later instead of
+				// skipping its postings.
+				it.err = fmt.Errorf("workday detail %s: %w", p.ExternalPath, derr)
+				it.jobs = it.jobs[:0]
+				return false
+			}
 			if errors.Is(derr, robots.ErrDisallowed) {
 				it.detailDisallowed++
 				util.Log(ctx).WithField("path", p.ExternalPath).Warn("workday: robots.txt disallows the posting; skipped")
@@ -281,6 +293,9 @@ func (it *iter) Next(ctx context.Context) bool {
 			}
 			util.Log(ctx).WithError(derr).WithField("path", p.ExternalPath).Warn("workday: posting skipped")
 			continue
+		}
+		if !africaEligible(opp) {
+			continue // a global board's posting elsewhere (Stawi CV serves African job seekers)
 		}
 		it.jobs = append(it.jobs, opp)
 	}
@@ -356,8 +371,14 @@ func (it *iter) detail(ctx context.Context, path, listTitle, listLocation string
 	if info.TimeType != "" {
 		opp.Attributes["employment_type"] = info.TimeType
 	}
+	if len(info.AdditionalLocations) > 0 {
+		opp.Attributes[additionalLocationsAttr] = strings.Join(info.AdditionalLocations, "; ")
+	}
 	return opp, nil
 }
+
+// additionalLocationsAttr carries a posting's other places ("; "-joined).
+const additionalLocationsAttr = "additional_locations"
 
 func pageFingerprint(p listResponse) string {
 	paths := make([]string, len(p.JobPostings))
@@ -444,4 +465,26 @@ func (it *iter) Completeness() (bool, string) {
 // Exhausted reports that the page just returned was the last one.
 func (it *iter) Exhausted() bool {
 	return (it.total >= 0 && it.offset >= it.total) || it.offset >= maxOffset
+}
+
+// africaEligible keeps the postings someone in Africa can take: located in
+// an African country, or remote and open to Africa (locale.AfricaEligible),
+// by the primary place or any additional one. The Workday tenants crawled
+// include global boards (IRC, FHI 360, UNHCR, WFP) whose postings are mostly
+// elsewhere.
+func africaEligible(opp domain.ExternalOpportunity) bool {
+	country := ""
+	if opp.AnchorLocation != nil {
+		country = opp.AnchorLocation.Country
+	}
+	if locale.AfricaEligible(opp.LocationText, country) {
+		return true
+	}
+	more, _ := opp.Attributes[additionalLocationsAttr].(string)
+	for _, place := range strings.Split(more, "; ") {
+		if strings.TrimSpace(place) != "" && locale.AfricaEligible(place, "") {
+			return true
+		}
+	}
+	return false
 }
