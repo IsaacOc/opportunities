@@ -178,7 +178,8 @@ func loadVisibleMatch(ctx context.Context, d *Deps, view freetier.View, candidat
 	if err != nil {
 		return nil, err
 	}
-	if !view.Allows(m.OpportunityID) {
+	// A retired match answers like a missing one.
+	if !view.Allows(m.OpportunityID) || m.Status == matching.StatusRetired {
 		return nil, matching.ErrNotFound
 	}
 	return m, nil
@@ -389,7 +390,7 @@ func viewMatch(d *Deps) http.HandlerFunc {
 		_, _ = d.DB.ExecContext(r.Context(),
 			`UPDATE candidate_matches
 			    SET viewed_at = COALESCE(viewed_at, now()), updated_at = now()
-			  WHERE match_id = $1 AND candidate_id = $2`, id, cand)
+			  WHERE match_id = $1 AND candidate_id = $2 AND status <> 'retired'`, id, cand)
 		// engagement_events beacon
 		evtID := d.newID()
 		_, _ = d.DB.ExecContext(r.Context(), `
