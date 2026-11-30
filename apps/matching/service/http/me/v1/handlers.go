@@ -57,6 +57,9 @@ type Deps struct {
 	// Placement rebuilds persona + embedding when the match index has no vector
 	// (CV upload may have completed structure but embed lagged/failed).
 	Placement *placement.Service
+	// Titles compares seeker and listing titles (occupation gate); nil
+	// ranks by profile similarity alone.
+	Titles matching.TitleSimilarity
 	// FreeTier limits what an unpaid candidate sees of their matches (nil
 	// fails closed: everyone gets the free tier).
 	FreeTier *freetier.Gate
@@ -461,9 +464,11 @@ func putRules(d *Deps) http.HandlerFunc {
 		// the rules write succeeded and the change is committed.
 		if d.IndexStore != nil && d.Debouncer != nil && d.KNN != nil {
 			if idx, ierr := d.IndexStore.Get(r.Context(), cand); ierr == nil {
+				seeker, embedding := seekerForRefresh(r.Context(), d, idx.Embedding, cand)
 				_, _ = matching.RunCandidateChange(r.Context(), matching.CandidateChange{
 					CandidateID:    cand,
-					Embedding:      idx.Embedding,
+					Embedding:      embedding,
+					Seeker:         seeker,
 					Countries:      idx.Countries,
 					Kinds:          idx.Kinds,
 					SalaryFloorUSD: idx.SalaryFloorUSD,
@@ -473,7 +478,7 @@ func putRules(d *Deps) http.HandlerFunc {
 					Debouncer: d.Debouncer,
 					GapFill: matching.GapFillDeps{
 						KNN: d.KNN, Store: d.Matches, EventLog: d.MatchEvents,
-						Reranker: d.Reranker, Weights: d.Weights,
+						Reranker: d.Reranker, Weights: d.Weights, Titles: d.Titles,
 					},
 				})
 			}
@@ -574,9 +579,11 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 			minScore = d.DefaultMinScore
 		}
 
+		seeker, embedding := seekerForRefresh(ctx, d, idx.Embedding, profileID, matchKey)
 		res, runErr := matching.MatchInvoke(ctx, matching.InvokeInput{
 			CandidateID:    gapKey,
-			Embedding:      idx.Embedding,
+			Embedding:      embedding,
+			Seeker:         seeker,
 			Countries:      idx.Countries,
 			Kinds:          idx.Kinds,
 			SalaryFloorUSD: idx.SalaryFloorUSD,
@@ -594,6 +601,7 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 				EventLog: d.MatchEvents,
 				Reranker: d.Reranker,
 				Weights:  d.Weights,
+				Titles:   d.Titles,
 			},
 			Invokes: d.InvokeCounter,
 		})
@@ -620,6 +628,16 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 			"proof":            !paid,
 		})
 	}
+}
+
+// seekerForRefresh ranks a refresh with the current seeker profile
+// (candidatestore.SeekerForMatch).
+func seekerForRefresh(ctx context.Context, d *Deps, stored []float32, keys ...string) (*matching.SeekerProfile, []float32) {
+	var emb candidatestore.Embedder
+	if d.Placement != nil && d.Placement.Embedder != nil {
+		emb = d.Placement.Embedder
+	}
+	return candidatestore.SeekerForMatch(ctx, d.DB, emb, stored, uniqueNonEmpty(keys...)...)
 }
 
 // resolveMatchIdentity maps the JWT sub (profile_id) to the job-seeker's
@@ -768,6 +786,7 @@ func loadPlacementFieldsForMatch(ctx context.Context, d *Deps, profileID, matchK
 			if len(f.JobTypes) == 0 && len(pf.PreferredRoles) > 0 {
 				f.JobTypes = append([]string(nil), pf.PreferredRoles...)
 			}
+			f.MatchQuery = candidatestore.SeekerProfileFromFields(pf).QueryText()
 			if f.ExtraInfo == "" {
 				// Synthesize a short corpus from skills/title when no CV text.
 				var parts []string
