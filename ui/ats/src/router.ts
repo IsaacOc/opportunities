@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 /** Hire's sections. Each has a real URL so reload and back/forward work. */
-export type Section = "today" | "jobs" | "pipeline" | "interviews" | "settings";
+export type Section = "today" | "jobs" | "pipeline" | "settings";
 
 export const SECTIONS: { id: Section; label: string; path: string }[] = [
   { id: "today", label: "Today", path: "" },

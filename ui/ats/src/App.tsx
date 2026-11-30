@@ -8,7 +8,6 @@ import { Landing } from "./pages/Landing";
 import { Today } from "./pages/Today";
 import { Jobs } from "./pages/Jobs";
 import { Pipeline } from "./pages/Pipeline";
-import { MyInterviews } from "./pages/MyInterviews";
 import { Settings } from "./pages/Settings";
 
 type Session = { ready: false } | { ready: true; mode: AuthMode; signedIn: boolean };
@@ -50,7 +49,6 @@ export function App() {
         {route.section === "today" && <Today />}
         {route.section === "jobs" && <Jobs />}
         {route.section === "pipeline" && <Pipeline jobId={route.jobId} />}
-        {route.section === "interviews" && <MyInterviews />}
         {route.section === "settings" && (
           <Settings onSignedOut={() => setSession({ ready: true, mode: session.mode, signedIn: false })} />
         )}
