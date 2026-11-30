@@ -12,7 +12,6 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/chatagentclient"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
-	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
 
@@ -172,7 +171,7 @@ func (s *Service) finishRebuild(ctx context.Context, in RebuildInput, fields Fie
 		return &RebuildResult{Document: doc, Version: version, Embedded: false}, nil
 	}
 
-	text := extraction.EmbedQueryPrefix + doc.SummaryText
+	text := matching.SeekerQueryInstruction + doc.SummaryText
 	text = truncateRunes(text, cfg.MaxRunes)
 	if strings.TrimSpace(fields.MatchQuery) == "" && s.SeekerQuery != nil {
 		fields.MatchQuery = s.SeekerQuery(ctx, candidateID)
@@ -183,12 +182,15 @@ func (s *Service) finishRebuild(ctx context.Context, in RebuildInput, fields Fie
 	// Skip re-embed when index already has this persona (stable rerank text).
 	// Never skip under StrictEmbed — used for match refresh and model migrations
 	// where the stored vector may be from an older embedder (e.g. English-only e5),
-	// nor for a match query: the rerank text does not reflect it.
+	// nor for a match query: the rerank text does not reflect it, nor when
+	// the stored vector predates CandidateEmbedVersion: reusing it would
+	// label an old-format vector current, and nothing would rebuild it.
 	skipEmbed := false
 	if !in.StrictEmbed && s.Index != nil && strings.TrimSpace(fields.MatchQuery) == "" {
 		if existing, gErr := s.Index.Get(ctx, candidateID); gErr == nil && existing != nil &&
 			len(existing.Embedding) > 0 && existing.RerankText != "" &&
-			existing.RerankText == doc.RerankText {
+			existing.RerankText == doc.RerankText &&
+			existing.EmbeddingVersion == matching.CandidateEmbedVersion {
 			skipEmbed = true
 			embedded = true
 		}
@@ -234,6 +236,9 @@ func (s *Service) finishRebuild(ctx context.Context, in RebuildInput, fields Fie
 				RemoteOnly:     filters.RemoteOnly,
 				RerankText:     doc.RerankText,
 				Enabled:        true,
+				// The persona and match-query texts both carry the Qwen query
+				// instruction now.
+				EmbeddingVersion: matching.CandidateEmbedVersion,
 			}
 			existing, gErr := s.Index.Get(ctx, candidateID)
 			if gErr != nil && !errors.Is(gErr, matching.ErrNotFound) {
@@ -278,6 +283,7 @@ func (s *Service) finishRebuild(ctx context.Context, in RebuildInput, fields Fie
 				CVVersion:    version,
 				Vector:       vec,
 				ModelVersion: s.ModelVersion,
+				EmbedVersion: matching.CandidateEmbedVersion,
 				Source:       eventsv1.EmbeddingSourcePersona,
 			}
 			env := eventsv1.NewEnvelope(eventsv1.TopicCandidateEmbedding, out)

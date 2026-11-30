@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
 
@@ -80,8 +82,10 @@ func SeekerProfileFromFields(pf *ProfileFields) *matching.SeekerProfile {
 	// it only for CVs that say remote only; cv.remotePreference) or a summary
 	// that says so.
 	rp := strings.ToLower(strings.TrimSpace(pf.RemotePref))
+	explicitNotOnly := rp == "flexible" || rp == "hybrid" || rp == "onsite" || rp == "on-site" || rp == "office"
 	p.RemoteOnly = rp == "remote" || rp == "remote only" || rp == "remote-only" || rp == "remote_only" ||
-		RemoteOnlyStated(pf.Bio)
+		(!explicitNotOnly && RemoteOnlyStated(pf.Bio))
+	p.OnsiteOnly = !p.RemoteOnly && (rp == "onsite" || rp == "on-site" || rp == "office")
 	p.Languages = LanguageCodes(pf.Languages)
 	return p
 }
@@ -220,7 +224,11 @@ func LoadSeekerProfile(ctx context.Context, db *sql.DB, keys ...string) (*matchi
 		if err != nil {
 			return nil, fmt.Errorf("seeker profile %s: %w", k, err)
 		}
-		return SeekerProfileFromFields(pf), nil
+		p := SeekerProfileFromFields(pf)
+		if err := applySeniorityWiden(ctx, db, k, p); err != nil {
+			return nil, err
+		}
+		return p, nil
 	}
 	return nil, nil
 }
@@ -277,7 +285,255 @@ func (s SeekerStore) SeekerProfiles(ctx context.Context, candidateIDs []string) 
 		if err != nil {
 			return nil, fmt.Errorf("seeker profiles: %w", err)
 		}
-		out[id] = SeekerProfileFromFields(pf)
+		p := SeekerProfileFromFields(pf)
+		if err := applySeniorityWiden(ctx, s.DB, id, p); err != nil {
+			return nil, err
+		}
+		out[id] = p
 	}
 	return out, nil
+}
+
+// Seniority widening choices (candidate_profiles.match_seniority_widen).
+const (
+	WidenBelow = "below"
+	WidenAbove = "above"
+	WidenBoth  = "both"
+)
+
+func applySeniorityWiden(ctx context.Context, db *sql.DB, key string, p *matching.SeekerProfile) error {
+	var w string
+	err := db.QueryRowContext(ctx, `SELECT COALESCE(match_seniority_widen, '') FROM candidate_profiles
+		WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, key).Scan(&w)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("seniority widening %s: %w", key, err)
+	}
+	if w == WidenBelow || w == WidenBoth {
+		p.AcceptBelow = 1
+	}
+	if w == WidenAbove || w == WidenBoth {
+		p.AcceptAbove = 1
+	}
+	return nil
+}
+
+// AddSeniorityWiden records "include roles one level below/above" (dir is
+// WidenBelow or WidenAbove), keeping an earlier choice in the other direction.
+func AddSeniorityWiden(ctx context.Context, db *sql.DB, key, dir string) error {
+	if dir != WidenBelow && dir != WidenAbove {
+		return fmt.Errorf("seniority widening: unknown direction %q", dir)
+	}
+	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET match_seniority_widen = CASE
+		WHEN COALESCE(match_seniority_widen, '') IN ('', $2) THEN $2 ELSE 'both' END, updated_at = now()
+		WHERE id = (`+oneProfileID+`)`, key, dir)
+	if err != nil {
+		return fmt.Errorf("seniority widening %s: %w", key, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrProfileNotFound
+	}
+	return nil
+}
+
+// AcceptsEmail reports whether the candidate still takes email from the
+// product: email digests not "off" and the email channel on.
+func AcceptsEmail(ctx context.Context, db *sql.DB, candidateID string) (bool, error) {
+	var ok bool
+	err := db.QueryRowContext(ctx,
+		`SELECT COALESCE(email_digest, 'weekly') <> 'off' AND COALESCE(comm_email, true) FROM candidate_profiles WHERE `+
+			domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
+		candidateID,
+	).Scan(&ok)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("email preference for %s: %w", candidateID, err)
+	}
+	return ok, nil
+}
+
+// SetRemotePreference sets candidate_profiles.remote_preference.
+func SetRemotePreference(ctx context.Context, db *sql.DB, key, pref string) error {
+	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET remote_preference = $2, updated_at = now()
+		WHERE id = (`+oneProfileID+`)`, key, pref)
+	if err != nil {
+		return fmt.Errorf("remote preference %s: %w", key, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrProfileNotFound
+	}
+	return nil
+}
+
+// AddPreferredCountries appends ISO-2 countries to the candidate's
+// preferred countries (kept as written; duplicates skipped). The row is
+// locked for the read-modify-write, so concurrent widenings both land.
+func AddPreferredCountries(ctx context.Context, db *sql.DB, key string, add []string) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("preferred countries %s: %w", key, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var id, current string
+	err = tx.QueryRowContext(ctx, `SELECT id, COALESCE(preferred_countries, '') FROM candidate_profiles
+		WHERE id = (`+oneProfileID+`) FOR UPDATE`, key).Scan(&id, &current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrProfileNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("preferred countries %s: %w", key, err)
+	}
+	var merged []string
+	have := map[string]bool{}
+	for _, c := range append(strings.Split(current, ","), add...) {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		k := strings.ToUpper(c)
+		if cc := matching.CountryCode(c); cc != "" {
+			k = cc
+		}
+		if have[k] {
+			continue
+		}
+		have[k] = true
+		merged = append(merged, c)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE candidate_profiles SET preferred_countries = $2, updated_at = now() WHERE id = $1`,
+		id, joinCSV(merged)); err != nil {
+		return fmt.Errorf("preferred countries %s: %w", key, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("preferred countries %s: %w", key, err)
+	}
+	return nil
+}
+
+// oneProfileID selects the single candidate_profiles row a key ($1) names,
+// the same row reads pick (profile_id first, then a legacy id).
+const oneProfileID = `SELECT id FROM candidate_profiles WHERE ` + domain.CandidateKeyWhere + ` ` + domain.CandidateKeyPick
+
+// MarkFirstMatchOwed records that the empty shortlist promised this
+// candidate an email when their first match fits. Only a candidate who has
+// seen the empty state is owed one: rows default to not owed, so existing
+// candidates (and new ones whose shortlist was never empty) get no one-off
+// first-match email. Idempotent: an existing promise keeps its timestamp.
+// quiet is the alert delay of the candidate's tier: while a first-match
+// alert claimed within it is still on its way (a free-tier alert waits that
+// long, and its match may not show yet), no new promise is made.
+func MarkFirstMatchOwed(ctx context.Context, db *sql.DB, key string, quiet time.Duration) error {
+	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_owed_at = now()
+		WHERE id = (`+oneProfileID+`) AND first_match_owed_at IS NULL
+		  AND (first_match_alerted_at IS NULL OR first_match_alerted_at <= now() - make_interval(secs => $2))`,
+		key, quiet.Seconds())
+	if err != nil {
+		return fmt.Errorf("first match owed %s: %w", key, err)
+	}
+	return nil
+}
+
+// FirstMatchEmailPending reports whether the empty state can tell the
+// candidate an email is coming: a first-match promise is outstanding, or a
+// first-match alert claimed within quiet is still on its way, and they
+// accept email (digests not off, email channel on).
+func FirstMatchEmailPending(ctx context.Context, db *sql.DB, key string, quiet time.Duration) (bool, error) {
+	var pending bool
+	err := db.QueryRowContext(ctx, `SELECT (first_match_owed_at IS NOT NULL
+			OR first_match_alerted_at > now() - make_interval(secs => $2))
+		AND COALESCE(email_digest, 'weekly') <> 'off' AND COALESCE(comm_email, true)
+		FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, key, quiet.Seconds()).Scan(&pending)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("first match pending %s: %w", key, err)
+	}
+	return pending, nil
+}
+
+// Shortlister reads a candidate's shortlist (*matching.Store).
+type Shortlister interface {
+	FreeShortlist(ctx context.Context, candidateID string, visible, lockedPreview int, minScore float64) (matching.FreeShortlist, error)
+}
+
+// SettleFirstMatchPromise drops an outstanding first-match promise once the
+// candidate's shortlist (at floor) has a match: a refresh, a widening or a
+// digest run that found one kept the promise another way.
+func SettleFirstMatchPromise(ctx context.Context, db *sql.DB, sl Shortlister, key string, floor float64) error {
+	got, err := sl.FreeShortlist(ctx, key, 1, 0, floor)
+	if err != nil {
+		return fmt.Errorf("first match settle %s: %w", key, err)
+	}
+	if len(got.Rows) == 0 {
+		return nil
+	}
+	return ClearFirstMatchOwed(ctx, db, key)
+}
+
+// FirstMatchAlertOwed reports whether the candidate was promised a
+// first-match email by the empty state (and has not been sent it since) and
+// still accepts email (digests not off, email channel on).
+func FirstMatchAlertOwed(ctx context.Context, db *sql.DB, key string) (bool, error) {
+	var owed bool
+	err := db.QueryRowContext(ctx, `SELECT first_match_owed_at IS NOT NULL
+		AND COALESCE(email_digest, 'weekly') <> 'off' AND COALESCE(comm_email, true)
+		FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, key).Scan(&owed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("first match owed %s: %w", key, err)
+	}
+	return owed, nil
+}
+
+// ClaimFirstMatchAlert takes the candidate's first-match promise right
+// before the send: it clears the owed marker and stamps
+// first_match_alerted_at. False when nothing is owed, or a concurrent
+// fan-out claimed it first. The claim is one conditional UPDATE (row lock +
+// re-check of first_match_owed_at under READ COMMITTED), so of any number of
+// concurrent claimers exactly one sees RowsAffected == 1: the email is sent
+// at most once per promise. A send that fails is restored
+// (RestoreFirstMatchAlert) and may be retried by the next match; a process
+// that dies between the claim and the send loses that one email (at most
+// once, never twice).
+func ClaimFirstMatchAlert(ctx context.Context, db *sql.DB, key string) (bool, error) {
+	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_owed_at = NULL, first_match_alerted_at = now()
+		WHERE id = (`+oneProfileID+`) AND first_match_owed_at IS NOT NULL`, key)
+	if err != nil {
+		return false, fmt.Errorf("first match alert %s: %w", key, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("first match alert %s: %w", key, err)
+	}
+	return n == 1, nil
+}
+
+// RestoreFirstMatchAlert puts a claimed promise back after a send that
+// failed (not sent, not queued), so the next match keeps it.
+func RestoreFirstMatchAlert(ctx context.Context, db *sql.DB, key string) error {
+	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_owed_at = now()
+		WHERE id = (`+oneProfileID+`) AND first_match_owed_at IS NULL`, key)
+	if err != nil {
+		return fmt.Errorf("first match restore %s: %w", key, err)
+	}
+	return nil
+}
+
+// ClearFirstMatchOwed drops an outstanding first-match promise without
+// sending it: the candidate already has a match on their shortlist (a
+// widening, or an every-match alert, kept the promise another way).
+func ClearFirstMatchOwed(ctx context.Context, db *sql.DB, key string) error {
+	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_owed_at = NULL
+		WHERE id = (`+oneProfileID+`) AND first_match_owed_at IS NOT NULL`, key)
+	if err != nil {
+		return fmt.Errorf("first match clear %s: %w", key, err)
+	}
+	return nil
 }

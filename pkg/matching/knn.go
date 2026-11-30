@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/lib/pq"
@@ -12,6 +15,10 @@ import (
 
 type KNN struct {
 	db *sql.DB
+
+	// iterState caches the pgvector iterative-scan probe: 0 unknown,
+	// 1 unsupported, 2 supported.
+	iterState atomic.Int32
 }
 
 func NewKNN(db *sql.DB) *KNN { return &KNN{db: db} }
@@ -51,6 +58,64 @@ ORDER BY embedding <=> $1::vector
 LIMIT $5
 `
 
+// maxEFSearch is pgvector's hnsw.ef_search ceiling.
+const maxEFSearch = 1000
+
+// knnTx opens a read-only transaction whose HNSW scans can return limit
+// neighbours: hnsw.ef_search (default 40) caps how many rows an index scan
+// yields, so a LIMIT of 250 or 1000 would otherwise get ~40, fewer still
+// after the WHERE filters. Iterative scans (pgvector >= 0.8) keep searching
+// until the filtered LIMIT is met. set_config with is_local=true scopes both
+// to this transaction (safe behind a transaction-mode pooler).
+func (k *KNN) knnTx(ctx context.Context, limit int) (*sql.Tx, error) {
+	// Probe before taking the transaction's connection: the probe needs a
+	// connection of its own.
+	iterative := k.iterativeScan(ctx)
+	tx, err := k.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("begin: %w", err)
+	}
+	ef := min(max(limit, 40), maxEFSearch)
+	q := `SELECT set_config('hnsw.ef_search', $1, true)`
+	if iterative {
+		q += `, set_config('hnsw.iterative_scan', 'relaxed_order', true)`
+	}
+	if _, err := tx.ExecContext(ctx, q, strconv.Itoa(ef)); err != nil {
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("hnsw settings: %w", err)
+	}
+	return tx, nil
+}
+
+// iterativeScan reports whether pgvector supports hnsw.iterative_scan
+// (>= 0.8; older versions reject the setting once the extension is loaded).
+// The answer is cached once known; a failed probe is retried next call.
+// No lock is held across the probe: concurrent first callers may each
+// probe once, and agree.
+func (k *KNN) iterativeScan(ctx context.Context) bool {
+	switch k.iterState.Load() {
+	case 1:
+		return false
+	case 2:
+		return true
+	}
+	var v string
+	if err := k.db.QueryRowContext(ctx, `SELECT extversion FROM pg_extension WHERE extname = 'vector'`).Scan(&v); err != nil {
+		return false
+	}
+	var major, minor int
+	if _, err := fmt.Sscanf(v, "%d.%d", &major, &minor); err != nil {
+		return false
+	}
+	ok := major > 0 || minor >= 8
+	state := int32(1)
+	if ok {
+		state = 2
+	}
+	k.iterState.Store(state)
+	return ok
+}
+
 func (k *KNN) FanOutKNN(ctx context.Context, p FanOutKNNParams) ([]CandidateHit, error) {
 	limit := p.Limit
 	if limit <= 0 {
@@ -60,7 +125,12 @@ func (k *KNN) FanOutKNN(ctx context.Context, p FanOutKNNParams) ([]CandidateHit,
 	if p.OppSalaryMax != nil {
 		salaryMax = *p.OppSalaryMax
 	}
-	rows, err := k.db.QueryContext(ctx, fanOutKNNSQL,
+	tx, err := k.knnTx(ctx, limit)
+	if err != nil {
+		return nil, fmt.Errorf("matching: fan-out knn: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, fanOutKNNSQL,
 		vectorLiteral(p.OppEmbedding), p.OppKind, p.OppCountry, salaryMax, limit)
 	if err != nil {
 		return nil, fmt.Errorf("matching: fan-out knn: %w", err)
@@ -86,7 +156,13 @@ func (k *KNN) FanOutKNN(ctx context.Context, p FanOutKNNParams) ([]CandidateHit,
 		}
 		out = append(out, h)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("matching: knn rows: %w", err)
+	}
+	// Iterative scans in relaxed_order return near neighbours slightly out
+	// of distance order.
+	sort.SliceStable(out, func(a, b int) bool { return out[a].Distance < out[b].Distance })
+	return out, nil
 }
 
 // ReverseKNNParams configures semantic (pgvector) opportunity retrieval for a
@@ -183,7 +259,12 @@ func (k *KNN) ReverseKNN(ctx context.Context, p ReverseKNNParams) ([]OppHit, err
 	hardKinds := len(p.Kinds) > 0 && !p.SoftKinds
 	hardCountries := p.HardCountries
 
-	rows, err := k.db.QueryContext(ctx, reverseKNNSQL,
+	tx, err := k.knnTx(ctx, limit)
+	if err != nil {
+		return nil, fmt.Errorf("matching: reverse knn: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, reverseKNNSQL,
 		vectorLiteral(p.CandidateEmbedding), p.Since,
 		hardKinds, pq.Array(textArray(p.Kinds)),
 		hardCountries, pq.Array(textArray(p.Countries)),
@@ -202,7 +283,13 @@ func (k *KNN) ReverseKNN(ctx context.Context, p ReverseKNNParams) ([]OppHit, err
 		}
 		out = append(out, h)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("matching: knn rows: %w", err)
+	}
+	// Iterative scans in relaxed_order return near neighbours slightly out
+	// of distance order.
+	sort.SliceStable(out, func(a, b int) bool { return out[a].Distance < out[b].Distance })
+	return out, nil
 }
 
 const opportunityFactsSQL = `

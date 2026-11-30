@@ -91,9 +91,11 @@ col candidate_match_indexes.countries text[] not null default '{}'::text[]
 col candidate_match_indexes.daily_cap bigint not null default 25
 col candidate_match_indexes.embedded_at timestamp with time zone
 col candidate_match_indexes.embedding vector(1024) not null
+col candidate_match_indexes.embedding_version bigint not null default 0
 col candidate_match_indexes.enabled boolean not null default true
 col candidate_match_indexes.kinds text[] not null default '{job}'::text[]
 col candidate_match_indexes.min_score numeric not null default 0.5
+col candidate_match_indexes.reembed_leased_until timestamp with time zone
 col candidate_match_indexes.remote_only boolean not null default false
 col candidate_match_indexes.rerank_text text not null default ''::text
 col candidate_match_indexes.salary_floor_usd bigint
@@ -153,6 +155,8 @@ col candidate_profiles.email_digest character varying(20) not null default 'week
 col candidate_profiles.employer_discoverable boolean not null default false
 col candidate_profiles.employer_discoverable_at timestamp with time zone
 col candidate_profiles.experience_level character varying(30)
+col candidate_profiles.first_match_alerted_at timestamp with time zone
+col candidate_profiles.first_match_owed_at timestamp with time zone
 col candidate_profiles.id character varying(20) not null
 col candidate_profiles.industries text
 col candidate_profiles.job_search_status character varying(30)
@@ -162,6 +166,7 @@ col candidate_profiles.last_digest_at timestamp with time zone
 col candidate_profiles.last_matched_at timestamp with time zone
 col candidate_profiles.marketing_emails boolean not null default false
 col candidate_profiles.match_alerts boolean not null default false
+col candidate_profiles.match_seniority_widen character varying(10) not null default ''::character varying
 col candidate_profiles.matches_sent bigint not null default 0
 col candidate_profiles.name character varying(255)
 col candidate_profiles.needs_sponsorship boolean
@@ -287,6 +292,9 @@ col opportunities.description text
 col opportunities.description_raw text
 col opportunities.embedded_content_hash text
 col opportunities.embedding vector(1024)
+col opportunities.embedding_attempts bigint not null default 0
+col opportunities.embedding_lease_until timestamp with time zone
+col opportunities.embedding_version bigint not null default 0
 col opportunities.employment_type text
 col opportunities.first_seen_at timestamp with time zone not null default now()
 col opportunities.geo_scope text
@@ -477,6 +485,7 @@ idx opportunities_active_closing_soon_idx CREATE INDEX opportunities_active_clos
 idx opportunities_active_recent_idx CREATE INDEX opportunities_active_recent_idx ON public.opportunities USING btree (last_seen_at DESC) WHERE ((hidden = false) AND (status = 'active'::text))
 idx opportunities_company_idx CREATE INDEX opportunities_company_idx ON public.opportunities USING btree (company_key, posted_at DESC NULLS LAST) WHERE ((company_key IS NOT NULL) AND (hidden = false) AND (status = 'active'::text))
 idx opportunities_embedding_hnsw CREATE INDEX opportunities_embedding_hnsw ON public.opportunities USING hnsw (embedding vector_cosine_ops) WHERE ((embedding IS NOT NULL) AND (hidden = false) AND (status = 'active'::text))
+idx opportunities_embedding_version_idx CREATE INDEX opportunities_embedding_version_idx ON public.opportunities USING btree (embedding_version) WHERE ((hidden = false) AND (status = 'active'::text))
 idx opportunities_employment_type_idx CREATE INDEX opportunities_employment_type_idx ON public.opportunities USING btree (employment_type) WHERE ((hidden = false) AND (status = 'active'::text) AND (employment_type IS NOT NULL))
 idx opportunities_geo_scope_idx CREATE INDEX opportunities_geo_scope_idx ON public.opportunities USING btree (geo_scope) WHERE ((hidden = false) AND (status = 'active'::text) AND (geo_scope IS NOT NULL))
 idx opportunities_kind_country_idx CREATE INDEX opportunities_kind_country_idx ON public.opportunities USING btree (kind, country, last_seen_at DESC) WHERE ((hidden = false) AND (status = 'active'::text))

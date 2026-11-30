@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/backoff"
+	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 )
 
 type DBFunc func(context.Context, bool) *gorm.DB
@@ -274,10 +275,93 @@ func (s *Store) SetEmbedding(ctx context.Context, canonicalID string, vec []floa
 	}
 	lit := vectorLiteral(vec)
 	return s.product()(ctx, false).WithContext(ctx).Exec(
-		`UPDATE opportunities SET embedding = ?::vector,
+		`UPDATE opportunities SET embedding = ?::vector, embedding_version = ?,
 		   embedded_content_hash = COALESCE(NULLIF(?, ''), embedded_content_hash), updated_at = now()
 		 WHERE canonical_id = ?`,
-		lit, contentHash, canonicalID,
+		lit, extraction.DocumentEmbedVersion, contentHash, canonicalID,
+	).Error
+}
+
+// StaleEmbedding is a live listing whose vector predates
+// extraction.DocumentEmbedVersion.
+type StaleEmbedding struct {
+	CanonicalID   string
+	Title         string
+	IssuingEntity string
+	Description   string
+}
+
+// ClaimStaleEmbeddings leases up to limit live listings whose stored vector
+// was built with an older document format (or is missing), oldest version
+// first, for lease. One statement on the primary: concurrent replicas get
+// disjoint rows (SKIP LOCKED) and no transaction stays open while they embed.
+func (s *Store) ClaimStaleEmbeddings(ctx context.Context, limit int, lease time.Duration) ([]StaleEmbedding, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("jobqueue: database is not configured")
+	}
+	var rows []StaleEmbedding
+	err := s.product()(ctx, false).WithContext(ctx).Raw(
+		`UPDATE opportunities o SET embedding_lease_until = now() + make_interval(secs => ?)
+		  WHERE o.canonical_id IN (
+		        SELECT canonical_id FROM opportunities
+		         WHERE hidden = false AND status = 'active' AND embedding_version < ? AND embedding_attempts < ?
+		           AND (embedding_lease_until IS NULL OR embedding_lease_until < now())
+		         ORDER BY embedding_attempts, embedding_version, canonical_id
+		         LIMIT ?
+		         FOR UPDATE SKIP LOCKED)
+		 RETURNING o.canonical_id, o.title, COALESCE(o.issuing_entity, '') AS issuing_entity,
+		           COALESCE(o.description, '') AS description`,
+		lease.Seconds(), extraction.DocumentEmbedVersion, ReembedMaxAttempts, limit,
+	).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("jobqueue: claim stale embeddings: %w", err)
+	}
+	return rows, nil
+}
+
+// CountStaleEmbeddings is how many live listings still wait for the current
+// document format (rows given up on excluded).
+func (s *Store) CountStaleEmbeddings(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.product()(ctx, false).WithContext(ctx).Raw(
+		`SELECT count(*) FROM opportunities WHERE hidden = false AND status = 'active'
+		   AND embedding_version < ? AND embedding_attempts < ?`, extraction.DocumentEmbedVersion, ReembedMaxAttempts,
+	).Scan(&n).Error
+	if err != nil {
+		return 0, fmt.Errorf("jobqueue: count stale embeddings: %w", err)
+	}
+	return n, nil
+}
+
+// ReembedMaxAttempts is how many failed re-embeds a listing gets before the
+// loop leaves it (its old vector stays in place).
+const ReembedMaxAttempts = 5
+
+// FailEmbedding records that the embedding service rejected one listing's
+// input (not an outage: those are never counted).
+func (s *Store) FailEmbedding(ctx context.Context, canonicalID string) error {
+	if s == nil || s.db == nil {
+		return errors.New("jobqueue: database is not configured")
+	}
+	return s.product()(ctx, false).WithContext(ctx).Exec(
+		`UPDATE opportunities SET embedding_attempts = embedding_attempts + 1, embedding_lease_until = NULL
+		 WHERE canonical_id = ?`, canonicalID,
+	).Error
+}
+
+// SetEmbeddingVersioned stores a re-embedded vector unless the row was
+// re-embedded at the current version meanwhile (the live embed handler).
+func (s *Store) SetEmbeddingVersioned(ctx context.Context, canonicalID string, vec []float32) error {
+	if s == nil || s.db == nil {
+		return errors.New("jobqueue: database is not configured")
+	}
+	if canonicalID == "" || len(vec) == 0 {
+		return errors.New("jobqueue: invalid embedding write")
+	}
+	return s.product()(ctx, false).WithContext(ctx).Exec(
+		`UPDATE opportunities SET embedding = ?::vector, embedding_version = ?, embedding_lease_until = NULL
+		 WHERE canonical_id = ? AND embedding_version < ?`,
+		vectorLiteral(vec), extraction.DocumentEmbedVersion, canonicalID, extraction.DocumentEmbedVersion,
 	).Error
 }
 

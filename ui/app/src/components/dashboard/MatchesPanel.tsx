@@ -7,6 +7,7 @@ import { refreshMyMatches, type MatchRefreshResult } from '@/api/candidates';
 import { useToast } from '@/hooks/useToast';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, SkeletonRows } from '@/components/ui/States';
+import { EmptyShortlist } from './EmptyShortlist';
 import { alertTimingText, type TierAccess } from '@/utils/freeTier';
 import {
   DEFAULT_MIN_FIT_PERCENT,
@@ -104,6 +105,9 @@ export function MatchesPanel({
   const delivered = deliveredProp ?? 0;
 
   const [lastReason, setLastReason] = useState<string | null>(null);
+  // Matches arrived (e.g. after a widening) before the parent's count did.
+  const [shortlistFilled, setShortlistFilled] = useState(false);
+  const onEmptyChange = useCallback((empty: boolean) => setShortlistFilled(!empty), []);
   const [autoKickDone, setAutoKickDone] = useState(false);
 
   // Only treat as “need CV” when we truly lack a CV — not incomplete preferences.
@@ -245,7 +249,7 @@ export function MatchesPanel({
         </p>
       )}
 
-      {queued === 0 && !needsCvUpload && (
+      {queued === 0 && !needsCvUpload && !shortlistFilled && (
         <EmptyState
           title="No matches yet"
           action={
@@ -261,7 +265,7 @@ export function MatchesPanel({
         >
           {lastReason === 'error'
             ? 'The match search hit a temporary problem. Try again.'
-            : lastReason && lastReason !== 'need_cv'
+            : lastReason === 'rate_limited'
               ? emptyReasonMessage({
                   ok: true,
                   matches_written: 0,
@@ -269,7 +273,14 @@ export function MatchesPanel({
                   reason: lastReason,
                   proof: freeProof,
                 })
-              : 'We score new jobs against your CV every day. Run a search now to see what fits.'}
+              : null}
+          {lastReason !== 'error' && (
+            <EmptyShortlist
+              reloadToken={refreshKey}
+              onEmptyChange={onEmptyChange}
+              onWidened={() => setRefreshKey((k) => k + 1)}
+            />
+          )}
         </EmptyState>
       )}
 

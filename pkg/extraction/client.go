@@ -748,6 +748,9 @@ func (e *Extractor) embedInputs(ctx context.Context, inputs []string) ([][]float
 		if resp.StatusCode != http.StatusOK {
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 			_ = resp.Body.Close()
+			if embedRejectsInput(resp.StatusCode) {
+				return nil, &EmbedRejectedError{Status: resp.StatusCode, Body: string(b)}
+			}
 			return nil, fmt.Errorf("embed: status %d: %s", resp.StatusCode, string(b))
 		}
 		// OpenAI-compatible embedding responses: {data: [{embedding: [...]}]}
@@ -774,6 +777,38 @@ func (e *Extractor) embedInputs(ctx context.Context, inputs []string) ([][]float
 		return vecs, nil
 	}
 	return nil, fmt.Errorf("embed: failed after %d attempts: %w", maxAttempts, lastErr)
+}
+
+// embedRejectsInput is true for the statuses that blame the request body
+// (400 bad request, 413 too large, 422 unprocessable). 401/403/404 and every
+// other status are configuration or service faults: retrying the same input
+// later can succeed, so they must not burn an input's attempts.
+func embedRejectsInput(status int) bool {
+	switch status {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return true
+	}
+	return false
+}
+
+// EmbedRejectedError is the embedding service refusing the input itself
+// (400, 413 or 422): retrying the same input cannot succeed. Anything else
+// (transport errors, 401/403/404, 429, 5xx) is the service being
+// unavailable or misconfigured.
+type EmbedRejectedError struct {
+	Status int
+	Body   string
+}
+
+func (e *EmbedRejectedError) Error() string {
+	return fmt.Sprintf("embed: status %d: %s", e.Status, e.Body)
+}
+
+// IsEmbedRejection reports whether err is the embedding service rejecting
+// the input (EmbedRejectedError), not an outage.
+func IsEmbedRejection(err error) bool {
+	var r *EmbedRejectedError
+	return errors.As(err, &r)
 }
 
 func (e *Extractor) waitForEmbeddingTurn(ctx context.Context) (func(), error) {

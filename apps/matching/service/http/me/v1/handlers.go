@@ -64,6 +64,9 @@ type Deps struct {
 	// FreeTier limits what an unpaid candidate sees of their matches (nil
 	// fails closed: everyone gets the free tier).
 	FreeTier *freetier.Gate
+	// EmptyStates caches computed empty states (NewEmptyStateCache); nil
+	// recomputes every time.
+	EmptyStates *EmptyStateCache
 
 	Now   func() time.Time
 	NewID func() string
@@ -610,6 +613,9 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 		if runErr != nil {
 			ProblemFromError(w, runErr)
 			return
+		}
+		if res.MatchesWritten > 0 {
+			d.settleFirstMatch(ctx, matchKey)
 		}
 		written, above := res.MatchesWritten, res.ScoredAboveMin
 		if !paid {

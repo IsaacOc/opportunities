@@ -18,6 +18,9 @@ import (
 	"github.com/antinvestor/common/v3/connection"
 	"github.com/antinvestor/common/v3/servicecatalog"
 	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/cache"
+	framevalkey "github.com/pitabwire/frame/v3/cache/valkey"
+	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/setup"
@@ -374,6 +377,13 @@ func main() {
 		FreeTier:    freeGate,
 		DB:          dbFn,
 		WantsAlerts: wantsMatchAlerts,
+		WantsFirstMatch: func(ctx context.Context, candidateID string) bool {
+			if sqlDB == nil {
+				return false
+			}
+			ok, err := candidatestore.AcceptsEmail(ctx, sqlDB, candidateID)
+			return err == nil && ok
+		},
 	}
 	var weekCounter httpv1.WeekCounter
 	if persistStore != nil {
@@ -493,6 +503,18 @@ func main() {
 			log.WithField("url", redact.URL(cfg.ValkeyURL)).Info("matching: valkey debouncer enabled")
 		}
 	}
+
+	// Empty-state cache: Valkey when configured, so every replica sees a
+	// widening's invalidation; else Frame's bounded in-memory cache.
+	emptyStateRaw := cache.NewInMemoryCache()
+	if cfg.ValkeyURL != "" {
+		raw, rawErr := framevalkey.New(cache.WithDSN(data.DSN(cfg.ValkeyURL)))
+		if rawErr != nil {
+			log.WithError(rawErr).Fatal("matching: valkey empty-state cache init failed")
+		}
+		emptyStateRaw = raw
+	}
+	svc.Init(ctx, frame.WithCache(meV1.EmptyStateCacheName, emptyStateRaw))
 
 	// --- Continuous matching pipeline (Path A fan-out + Path C gap-fill) ---
 	// Path A and Path C are independent flags so killing Path C does not stop live fan-out.
@@ -1222,14 +1244,17 @@ func main() {
 			Contacts:         contactDir, // platform ProfileService — sole contact store
 			// Rebuild embedding on-demand when match refresh finds no vector
 			// (async embed after CV upload can lag or fail silently).
-			Placement: placementSvc,
-			Titles:    titleSim,
-			FreeTier:  freeGate,
+			Placement:   placementSvc,
+			Titles:      titleSim,
+			FreeTier:    freeGate,
+			EmptyStates: meV1.NewEmptyStateCache(svc.CacheManager(), meV1.EmptyStateCacheName),
 		}
 		meV1.Mount(mux, extDeps, authMW)
 		// Gateway-visible aliases: SPA calls /matching/me/* (same shape as
 		// /me/subscription, /me/opportunities).
 		mux.Handle("POST /me/matches/refresh", authMW(meV1.RefreshMatchesHandler(extDeps)))
+		mux.Handle("GET /me/matches/empty-state", authMW(meV1.EmptyStateHandler(extDeps)))
+		mux.Handle("POST /me/matches/widen", authMW(meV1.WidenHandler(extDeps)))
 		mux.Handle("POST /me/matches/{match_id}/dismiss", authMW(meV1.DismissMatchHandler(extDeps)))
 		mux.Handle("GET /me/notifications", authMW(meV1.NotificationsHandler(extDeps)))
 		mux.Handle("PUT /me/notifications", authMW(meV1.NotificationsHandler(extDeps)))
@@ -1282,13 +1307,30 @@ func main() {
 			return meV1.ReembedCandidate(ctx, reembedDeps, candidateID)
 		},
 	}
-	svc.Init(ctx, background.Option(append(backgroundLoops,
+	loops := append(backgroundLoops,
 		matchAlerts.Loop(time.Minute),
 		placementReembed.Loop(time.Minute),
 		// CV sectioning jobs whose queue retries ran out stay processing;
 		// fail them so the candidate is told and can upload again.
 		cvupload.Reaper(cvJobs, 5*time.Minute),
-	)...))
+	)
+	if cfg.CandidateReembedEnabled && extractor != nil && sqlDB != nil {
+		loops = append(loops, (&matchingv1.CandidateReembedder{
+			DB: sqlDB, Index: matching.NewIndexStore(sqlDB), Embedder: extractor,
+			// Persona-owned vectors are rebuilt by the placement re-embed
+			// worker above, from the persona.
+			QueuePersona: func(ctx context.Context, candidateID string) error {
+				// A fresh reason per claim: a candidate whose vector goes
+				// stale again is queued again, not deduped against an
+				// earlier, settled rebuild (the claim lease already stops
+				// duplicates).
+				return placement.EnqueueReembed(dbFn(ctx, false).WithContext(ctx), candidateID,
+					fmt.Sprintf("embed-version-%d-%s", matching.CandidateEmbedVersion, util.IDString()))
+			},
+			Batch: cfg.CandidateReembedBatch, Interval: cfg.CandidateReembedInterval,
+		}).Loop())
+	}
+	svc.Init(ctx, background.Option(loops...))
 
 	if err := svc.Run(ctx, ""); err != nil {
 		log.WithError(err).Error("candidates: service run failed")

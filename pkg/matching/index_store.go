@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,8 @@ type CandidateIndex struct {
 	RerankText string
 	Enabled    bool
 	UpdatedAt  time.Time
+	// EmbeddingVersion is how Embedding was built (CandidateEmbedVersion now).
+	EmbeddingVersion int
 }
 
 // IndexStore persists and retrieves CandidateIndex rows.
@@ -71,8 +74,8 @@ func (s *IndexStore) CandidatePlanAndSubscription(ctx context.Context, candidate
 const upsertIndexSQL = `
 INSERT INTO candidate_match_indexes
     (candidate_id, embedding, min_score, daily_cap, weekly_cap,
-     kinds, countries, salary_floor_usd, remote_only, rerank_text, enabled, updated_at)
-VALUES ($1, $2::vector, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
+     kinds, countries, salary_floor_usd, remote_only, rerank_text, enabled, embedding_version, updated_at)
+VALUES ($1, $2::vector, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
 ON CONFLICT (candidate_id) DO UPDATE
    SET embedded_at      = CASE
                             WHEN candidate_match_indexes.embedding IS DISTINCT FROM EXCLUDED.embedding
@@ -96,6 +99,7 @@ ON CONFLICT (candidate_id) DO UPDATE
                             ELSE candidate_match_indexes.rerank_text
                           END,
        enabled          = EXCLUDED.enabled,
+       embedding_version = EXCLUDED.embedding_version,
        updated_at       = now()
 `
 
@@ -112,7 +116,7 @@ func (s *IndexStore) Upsert(ctx context.Context, ci CandidateIndex) error {
 		ci.CandidateID, vectorLiteral(ci.Embedding),
 		ci.MinScore, ci.DailyCap, ci.WeeklyCap,
 		pq.Array(kindsOrDefault(ci.Kinds)), pq.Array(textArray(ci.Countries)),
-		floor, ci.RemoteOnly, ci.RerankText, ci.Enabled,
+		floor, ci.RemoteOnly, ci.RerankText, ci.Enabled, ci.EmbeddingVersion,
 	)
 	if err != nil {
 		return fmt.Errorf("matching: index upsert: %w", err)
@@ -120,10 +124,99 @@ func (s *IndexStore) Upsert(ctx context.Context, ci CandidateIndex) error {
 	return nil
 }
 
+// CandidateEmbedVersion is how seeker vectors are built now: the Qwen3
+// query instruction over the seeker's match query (SeekerQueryInstruction).
+// 0 is the E5 "query:" era.
+const CandidateEmbedVersion = 2
+
+// EmbedVersionPersonaQueued marks a persona-owned stale vector handed to
+// the placement re-embed outbox: the persona rebuild writes the current
+// version; until then the candidate re-embed loop leaves it alone.
+const EmbedVersionPersonaQueued = -2
+
+// StaleCandidateVector is one claimed vector that predates
+// CandidateEmbedVersion.
+type StaleCandidateVector struct {
+	CandidateID string
+	// PersonaOwned: the vector was built from the placement persona
+	// (rerank_text set), so it must be rebuilt from the persona, not the
+	// seeker's CV fields.
+	PersonaOwned bool
+}
+
+// ClaimStaleCandidateVectors leases up to limit enabled candidates whose
+// vector predates CandidateEmbedVersion (rows marked unbuildable or queued
+// excluded) for lease. Concurrent replicas claim disjoint rows (SKIP LOCKED
+// plus the lease), so no two re-embed the same candidate; a lease that
+// lapses (a crashed replica, an aborted tick) frees the row again.
+func (s *IndexStore) ClaimStaleCandidateVectors(ctx context.Context, limit int, lease time.Duration) ([]StaleCandidateVector, error) {
+	rows, err := s.db.QueryContext(ctx, `UPDATE candidate_match_indexes c
+		SET reembed_leased_until = now() + make_interval(secs => $3)
+		FROM (SELECT candidate_id FROM candidate_match_indexes
+			WHERE enabled AND embedding_version >= 0 AND embedding_version < $1
+			  AND (reembed_leased_until IS NULL OR reembed_leased_until < now())
+			ORDER BY candidate_id LIMIT $2 FOR UPDATE SKIP LOCKED) s
+		WHERE c.candidate_id = s.candidate_id
+		RETURNING c.candidate_id, c.rerank_text <> ''`, CandidateEmbedVersion, limit, lease.Seconds())
+	if err != nil {
+		return nil, fmt.Errorf("matching: claim stale candidate vectors: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []StaleCandidateVector
+	for rows.Next() {
+		var v StaleCandidateVector
+		if err := rows.Scan(&v.CandidateID, &v.PersonaOwned); err != nil {
+			return nil, fmt.Errorf("matching: stale candidate vectors scan: %w", err)
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("matching: stale candidate vectors: %w", err)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CandidateID < out[j].CandidateID })
+	return out, nil
+}
+
+// MarkCandidateVectorPersonaQueued records that a stale persona-owned vector
+// was queued for a persona rebuild (EmbedVersionPersonaQueued).
+func (s *IndexStore) MarkCandidateVectorPersonaQueued(ctx context.Context, candidateID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE candidate_match_indexes SET embedding_version = $2, reembed_leased_until = NULL
+		WHERE candidate_id = $1 AND embedding_version >= 0 AND embedding_version < $3`,
+		candidateID, EmbedVersionPersonaQueued, CandidateEmbedVersion)
+	if err != nil {
+		return fmt.Errorf("matching: mark candidate vector queued %s: %w", candidateID, err)
+	}
+	return nil
+}
+
+// SetCandidateVector replaces a stale candidate vector in the current format.
+// embedded_at is left alone: the profile did not change, only how it is
+// embedded, so the candidate's current matches stay current.
+func (s *IndexStore) SetCandidateVector(ctx context.Context, candidateID string, vec []float32) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE candidate_match_indexes
+		SET embedding = $2::vector, embedding_version = $3, reembed_leased_until = NULL, updated_at = now()
+		WHERE candidate_id = $1 AND embedding_version >= 0 AND embedding_version < $3`, candidateID, vectorLiteral(vec), CandidateEmbedVersion)
+	if err != nil {
+		return fmt.Errorf("matching: set candidate vector %s: %w", candidateID, err)
+	}
+	return nil
+}
+
+// MarkCandidateVectorUnbuildable records that a stale vector has no seeker
+// profile to rebuild it from (the next refresh or CV upload rebuilds it).
+func (s *IndexStore) MarkCandidateVectorUnbuildable(ctx context.Context, candidateID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE candidate_match_indexes SET embedding_version = -1, reembed_leased_until = NULL
+		WHERE candidate_id = $1 AND embedding_version >= 0 AND embedding_version < $2`, candidateID, CandidateEmbedVersion)
+	if err != nil {
+		return fmt.Errorf("matching: mark candidate vector %s: %w", candidateID, err)
+	}
+	return nil
+}
+
 const getIndexSQL = `
 SELECT candidate_id, embedding::text, min_score, daily_cap, weekly_cap,
        kinds, countries, salary_floor_usd, remote_only,
-       COALESCE(rerank_text, ''), enabled, updated_at
+       COALESCE(rerank_text, ''), enabled, updated_at, embedding_version
 FROM candidate_match_indexes
 WHERE candidate_id = $1
 `
@@ -185,7 +278,7 @@ func (s *IndexStore) Get(ctx context.Context, candidateID string) (*CandidateInd
 	)
 	err := row.Scan(
 		&ci.CandidateID, &embText, &ci.MinScore, &ci.DailyCap, &ci.WeeklyCap,
-		&kinds, &countries, &floor, &ci.RemoteOnly, &ci.RerankText, &ci.Enabled, &ci.UpdatedAt,
+		&kinds, &countries, &floor, &ci.RemoteOnly, &ci.RerankText, &ci.Enabled, &ci.UpdatedAt, &ci.EmbeddingVersion,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
