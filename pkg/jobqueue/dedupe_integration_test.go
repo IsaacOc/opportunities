@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
@@ -269,4 +270,72 @@ func TestDedupe_JoiningBoardDoesNotFlipFlopTheRow(t *testing.T) {
 	require.Equal(t, id, d.observeListing(t, "boarda", "hk-a", edited))
 	gotTitle, _ = d.rowOf(t, id)
 	require.Equal(t, "Backend  Engineer", gotTitle, "the creating board's edits still apply")
+}
+
+// A canonical registered under the pre-merge dedupe key (the old normaliser
+// kept apostrophes) is still joined by another board after the change, and
+// its next sighting swaps the old key for the new one.
+func TestDedupe_CanonicalUnderLegacyKeyStillMerges(t *testing.T) {
+	d := newDualDB(t)
+	l := nairobiEngineer
+	l.company = "St. Mary's Hospital"
+	first := d.observeListing(t, "boarda", "hk-a", l)
+
+	legacy := domain.LegacyDedupeKey("job", l.company, l.title, "nairobi", "KE")
+	require.NotEmpty(t, legacy, "fixture must differ between normalisers")
+	require.NoError(t, d.product.Exec(`UPDATE opportunity_dedupe_keys SET dedupe_key = ? WHERE canonical_id = ?`, legacy, first).Error)
+
+	require.Equal(t, first, d.observeListing(t, "boardb", "hk-b", l), "board B joins through the legacy key")
+	require.EqualValues(t, 1, d.count(t, `SELECT count(*) FROM opportunities`))
+
+	require.Equal(t, first, d.observeListing(t, "boarda", "hk-a", l))
+	require.EqualValues(t, 0, d.count(t, `SELECT count(*) FROM opportunity_dedupe_keys WHERE dedupe_key = ?`, legacy),
+		"the posting's re-sighting retires the legacy key")
+	require.EqualValues(t, 1, d.count(t, `SELECT count(*) FROM opportunity_dedupe_keys WHERE canonical_id = ?`, first))
+}
+
+// One canonical owning both the current and the legacy key counts once: a
+// third board joins it instead of forking a new canonical. The legacy row has
+// no hard key (a row written before hard keys were recorded), so only the
+// re-registration of the current key may retire it.
+func TestDedupe_CanonicalOwningBothKeysIsOneOwner(t *testing.T) {
+	for _, nullHardKey := range []bool{false, true} {
+		t.Run(fmt.Sprintf("null_hard_key=%v", nullHardKey), func(t *testing.T) {
+			d := newDualDB(t)
+			l := nairobiEngineer
+			l.company = "St. Mary's Hospital"
+			first := d.observeListing(t, "boarda", "hk-a", l)
+			legacy := domain.LegacyDedupeKey("job", l.company, l.title, "nairobi", "KE")
+			require.NotEmpty(t, legacy)
+			hk := "hk-a"
+			if nullHardKey {
+				hk = ""
+			}
+			require.NoError(t, d.product.Exec(`INSERT INTO opportunity_dedupe_keys (dedupe_key, canonical_id, hard_key) VALUES (?, ?, NULLIF(?, ''))`,
+				legacy, first, hk).Error)
+
+			require.Equal(t, first, d.observeListing(t, "boardb", "hk-b", l), "a canonical on both keys is one owner")
+			require.Equal(t, first, d.observeListing(t, "boardc", "hk-c", l))
+			require.EqualValues(t, 1, d.count(t, `SELECT count(*) FROM opportunities`))
+
+			require.Equal(t, first, d.observeListing(t, "boarda", "hk-a", l))
+			require.EqualValues(t, 0, d.count(t, `SELECT count(*) FROM opportunity_dedupe_keys WHERE dedupe_key = ?`, legacy),
+				"the legacy row is retired when the canonical re-registers under the current key")
+		})
+	}
+}
+
+// When two canonicals hold the two keys, the current key's owner wins.
+func TestDedupe_CurrentKeyOwnerPreferredOverLegacy(t *testing.T) {
+	d := newDualDB(t)
+	l := nairobiEngineer
+	l.company = "St. Mary's Hospital"
+	current := d.observeListing(t, "boarda", "hk-a", l)
+	other := nairobiEngineer
+	other.company, other.title = "Other Co Holdings", "Unrelated Role"
+	stale := d.observeListing(t, "boardd", "hk-d", other)
+	legacy := domain.LegacyDedupeKey("job", l.company, l.title, "nairobi", "KE")
+	require.NoError(t, d.product.Exec(`INSERT INTO opportunity_dedupe_keys (dedupe_key, canonical_id, hard_key) VALUES (?, ?, 'hk-d')`, legacy, stale).Error)
+
+	require.Equal(t, current, d.observeListing(t, "boardb", "hk-b", l))
 }

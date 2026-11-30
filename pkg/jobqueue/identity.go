@@ -2,6 +2,7 @@ package jobqueue
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"gorm.io/gorm"
@@ -41,6 +42,22 @@ func dedupeKey(c Canonical) string {
 	return domain.BuildDedupeKey(c.Kind, c.IssuingEntity, c.Title, place, c.Country)
 }
 
+// legacyDedupeKey is the key the listing had before the employer normalisers
+// were merged (domain.LegacyDedupeKey), or the current key when there is no
+// difference, so the identity lookup finds canonicals still registered under
+// the old key until their postings next re-register (which retires it).
+func legacyDedupeKey(c Canonical, key string) string {
+	if key == "" {
+		return ""
+	}
+	loc, _ := c.Attributes["location_text"].(string)
+	place := domain.DedupePlace(c.City, loc, c.Country, c.Remote)
+	if l := domain.LegacyDedupeKey(c.Kind, c.IssuingEntity, c.Title, place, c.Country); l != "" {
+		return l
+	}
+	return key
+}
+
 // resolveIdentity returns the canonical a posting belongs to.
 //
 // The hard key (one board posting) decides first. A posting never seen
@@ -52,12 +69,24 @@ func dedupeKey(c Canonical) string {
 // key serialises two boards' first sightings of one listing, so they cannot
 // both create a canonical.
 func resolveIdentity(tx *gorm.DB, c Canonical, key string) (string, error) {
+	legacy := legacyDedupeKey(c, key)
 	// The lock comes first, even for a posting already known by its hard
 	// key: such a posting re-registers its key afterwards, and must not
 	// interleave with another board's first sighting of the same listing.
+	// Both the current and the legacy key are locked, in sorted order so two
+	// postings that share one of them cannot deadlock, because one listing
+	// can be reached through either (a posting still on the old key and one
+	// computing the new key).
 	if key != "" {
-		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "dedupe:"+key).Error; err != nil {
-			return "", fmt.Errorf("lock dedupe key: %w", err)
+		locks := []string{key}
+		if legacy != key {
+			locks = append(locks, legacy)
+			sort.Strings(locks)
+		}
+		for _, k := range locks {
+			if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "dedupe:"+k).Error; err != nil {
+				return "", fmt.Errorf("lock dedupe key: %w", err)
+			}
 		}
 	}
 	var existing []string
@@ -70,13 +99,14 @@ func resolveIdentity(tx *gorm.DB, c Canonical, key string) (string, error) {
 	}
 	target := c.CandidateID
 	if key != "" {
-		var owners []string
-		if err := tx.Raw(`SELECT dk.canonical_id FROM opportunity_dedupe_keys dk
-			JOIN opportunities o ON o.canonical_id = dk.canonical_id
-			WHERE dk.dedupe_key = ? AND o.status = 'active' AND o.hidden = false AND o.kind = ?
-			  AND NOT EXISTS (SELECT 1 FROM opportunity_sources os
-				WHERE os.canonical_id = dk.canonical_id AND os.source_id = ?)`,
-			key, c.Kind, c.SourceID).Scan(&owners).Error; err != nil {
+		// The current key decides; the legacy key is the fallback for
+		// canonicals not yet re-registered. DISTINCT: one canonical can hold
+		// both keys and must count once.
+		owners, err := dedupeOwners(tx, c, key)
+		if err == nil && len(owners) == 0 && legacy != key {
+			owners, err = dedupeOwners(tx, c, legacy)
+		}
+		if err != nil {
 			return "", fmt.Errorf("resolve dedupe key: %w", err)
 		}
 		if len(owners) == 1 {
@@ -92,6 +122,19 @@ func resolveIdentity(tx *gorm.DB, c Canonical, key string) (string, error) {
 	return canonicalID, nil
 }
 
+// dedupeOwners are the live canonicals of c's kind that own key and have no
+// listing from c's source.
+func dedupeOwners(tx *gorm.DB, c Canonical, key string) ([]string, error) {
+	var owners []string
+	err := tx.Raw(`SELECT DISTINCT dk.canonical_id FROM opportunity_dedupe_keys dk
+		JOIN opportunities o ON o.canonical_id = dk.canonical_id
+		WHERE dk.dedupe_key = ? AND o.status = 'active' AND o.hidden = false AND o.kind = ?
+		  AND NOT EXISTS (SELECT 1 FROM opportunity_sources os
+			WHERE os.canonical_id = dk.canonical_id AND os.source_id = ?)`,
+		key, c.Kind, c.SourceID).Scan(&owners).Error
+	return owners, err
+}
+
 // registerDedupeKey records canonicalID as the owner of its dedupe key, so
 // a later board's listing can join it, and retires the keys this posting
 // (hardKey) registered before its title or place changed (or that it no
@@ -100,7 +143,7 @@ func resolveIdentity(tx *gorm.DB, c Canonical, key string) (string, error) {
 // does not revive a closed canonical. Keys written before hard keys were
 // recorded (hard_key null) are adopted by the posting that re-registers
 // them and cannot be retired until then.
-func registerDedupeKey(tx *gorm.DB, key, canonicalID, hardKey string) error {
+func registerDedupeKey(tx *gorm.DB, key, legacy, canonicalID, hardKey string) error {
 	key = strings.TrimSpace(key)
 	if key != "" {
 		if err := tx.Exec(`INSERT INTO opportunity_dedupe_keys (dedupe_key, canonical_id, hard_key) VALUES (?, ?, ?)
@@ -117,6 +160,17 @@ func registerDedupeKey(tx *gorm.DB, key, canonicalID, hardKey string) error {
 	if err := tx.Exec(`DELETE FROM opportunity_dedupe_keys WHERE canonical_id = ? AND hard_key = ? AND dedupe_key <> ?`,
 		canonicalID, hardKey, key).Error; err != nil {
 		return fmt.Errorf("retire stale dedupe keys: %w", err)
+	}
+	// Runs only when this posting registers a current key that differs from
+	// its legacy key: the canonical's legacy row (see domain.LegacyDedupeKey)
+	// goes too, including rows with no hard key, which the hard-key
+	// retirement above can never match. A posting whose key is empty keeps
+	// its legacy rows until it registers one.
+	if key != "" && legacy != "" && legacy != key {
+		if err := tx.Exec(`DELETE FROM opportunity_dedupe_keys WHERE canonical_id = ? AND dedupe_key = ? AND hard_key IS NULL`,
+			canonicalID, legacy).Error; err != nil {
+			return fmt.Errorf("retire legacy dedupe key: %w", err)
+		}
 	}
 	return nil
 }
