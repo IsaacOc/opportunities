@@ -246,6 +246,7 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 		&domain.Source{},
 		&domain.CrawlJob{},
 		&repository.SourceRecipe{},
+		&repository.SeedRetirement{},
 		&domain.Company{},
 		&domain.CrawlRun{},
 		&jobqueue.QueueRecord{},
