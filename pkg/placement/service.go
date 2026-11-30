@@ -44,6 +44,11 @@ type Service struct {
 	EmbedQueue string
 	// ModelVersion stamped on embedding events.
 	ModelVersion string
+	// SeekerQuery optional: the seeker match query for a candidate
+	// (candidatestore.SeekerProfile.QueryText), embedded when a rebuild's
+	// Fields carry no MatchQuery, so chat-driven rebuilds keep the same vector
+	// space as upload and refresh.
+	SeekerQuery func(ctx context.Context, candidateID string) string
 }
 
 // RebuildInput carries the latest chat fields; CV text is merged from CV store
@@ -168,11 +173,18 @@ func (s *Service) finishRebuild(ctx context.Context, in RebuildInput, fields Fie
 
 	text := extraction.EmbedQueryPrefix + doc.SummaryText
 	text = truncateRunes(text, cfg.MaxRunes)
+	if strings.TrimSpace(fields.MatchQuery) == "" && s.SeekerQuery != nil {
+		fields.MatchQuery = s.SeekerQuery(ctx, candidateID)
+	}
+	if q := strings.TrimSpace(fields.MatchQuery); q != "" {
+		text = q
+	}
 	// Skip re-embed when index already has this persona (stable rerank text).
 	// Never skip under StrictEmbed — used for match refresh and model migrations
-	// where the stored vector may be from an older embedder (e.g. English-only e5).
+	// where the stored vector may be from an older embedder (e.g. English-only e5),
+	// nor for a match query: the rerank text does not reflect it.
 	skipEmbed := false
-	if !in.StrictEmbed && s.Index != nil {
+	if !in.StrictEmbed && s.Index != nil && strings.TrimSpace(fields.MatchQuery) == "" {
 		if existing, gErr := s.Index.Get(ctx, candidateID); gErr == nil && existing != nil &&
 			len(existing.Embedding) > 0 && existing.RerankText != "" &&
 			existing.RerankText == doc.RerankText {
