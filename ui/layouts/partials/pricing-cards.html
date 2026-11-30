@@ -1,50 +1,54 @@
 {{/*
-  Pricing: one paid plan (Starter, a one-month pass that never renews on its
-  own) and the one-off CV report. More tiers only once auto-apply is real.
-  Mirrors ui/app/src/utils/plans.ts (OFFERED_PLANS). USD defaults; the
-  /billing/plans fetch localizes the Starter price.
+  Pricing: one plan, Starter, sold as a one-month pass that never renews on
+  its own (owner decision: no other tier until auto-apply is real). Below it,
+  what stays free and the one-off CV report. Mirrors OFFERED_PLANS in
+  ui/app/src/utils/plans.ts; free-tier numbers come from data/free_tier.json.
 */}}
-<div class="mx-auto grid max-w-md grid-cols-1 gap-4 sm:gap-6">
-
-  <article class="flex flex-col rounded-2xl border border-muted bg-surface p-5 shadow-sm sm:p-8" data-plan="starter">
-    <header class="pb-5">
-      <h3 class="text-sm font-semibold uppercase tracking-wider text-secondary">Starter</h3>
-      <p class="mt-4 flex flex-wrap items-baseline gap-x-1" data-role="price">
-        <span class="text-3xl font-bold tracking-tight text-main sm:text-4xl" data-role="amount">US$10</span>
-        <span class="text-sm text-secondary">one-month pass</span>
-      </p>
-      <p class="mt-1 hidden text-xs text-secondary" data-role="usd-note"></p>
-    </header>
-    <ul class="flex-1 space-y-2 border-t border-muted pt-5 text-sm text-secondary" role="list">
-      {{ range slice
-        "Every match at 70%+ fit, with scores"
-        "Email digests daily, twice daily or weekly"
-        "Employer apply links"
-        "No automatic renewal"
-      }}
-      <li class="flex items-start gap-2.5">
-        <svg class="mt-0.5 h-4 w-4 shrink-0 text-brand-ink" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
-        <span>{{ . }}</span>
-      </li>
-      {{ end }}
+{{- $free := hugo.Data.free_tier -}}
+{{- define "partials/inline/plan-feature.html" -}}
+<li class="flex items-start gap-2.5">
+  <svg class="mt-1 h-4 w-4 shrink-0 text-brand-ink" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+  <span>{{ . }}</span>
+</li>
+{{- end -}}
+<div class="mx-auto flex max-w-3xl flex-col gap-5">
+  <article class="mx-auto flex w-full max-w-md flex-col rounded-xl border-2 border-brand bg-surface p-6 shadow-sm sm:p-8" data-plan="starter">
+    <h2 class="text-xl">Starter</h2>
+    <p class="mt-3 flex flex-wrap items-baseline gap-x-1.5" data-role="price">
+      <span class="text-4xl font-bold text-main" data-role="amount">US$10</span>
+      <span class="text-sm text-secondary">one-month pass</span>
+    </p>
+    <p class="mt-1 hidden text-sm text-secondary" data-role="usd-note"></p>
+    <p class="mt-2 text-sm text-secondary">Every match, as soon as it lands. No automatic renewal.</p>
+    <ul class="mt-6 flex-1 space-y-2.5 border-t border-muted pt-6 text-[0.9375rem]" role="list">
+      {{ partial "inline/plan-feature.html" "Every match in full, with a reason for each" }}
+      {{ partial "inline/plan-feature.html" "Alerts the morning a match appears" }}
+      {{ partial "inline/plan-feature.html" "Apply links and fit scores" }}
+      {{ partial "inline/plan-feature.html" "Unlimited saved jobs" }}
+      {{ partial "inline/plan-feature.html" "Buy the next month only if you want it" }}
     </ul>
-    <a href="/onboarding/?plan=starter" data-login-cta data-plan="starter"
-       class="btn-primary btn-block mt-8">
-      Get Starter
-    </a>
+    <a href="/onboarding/?plan=starter" data-login-cta data-plan="starter" class="btn-primary btn-block mt-8">Choose Starter</a>
   </article>
 
-  <article class="flex flex-col gap-3 rounded-2xl bg-surface-muted p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6" data-product="cv-report">
-    <div class="min-w-0">
-      <h3 class="font-semibold text-main">CV report <span class="font-normal text-secondary">· US$2, one-off</span></h3>
-      <p class="mt-1 text-sm text-secondary">An ATS check of your CV against the jobs you match, emailed to you.</p>
-    </div>
-    <a href="/dashboard/#cv" data-login-cta class="btn-secondary shrink-0">Get the report</a>
-  </article>
-
+  <div class="grid gap-4 sm:grid-cols-2">
+    <article class="flex flex-col rounded-xl bg-surface-muted p-5 sm:p-6" data-plan="free">
+      <h2 class="text-lg">Free, always</h2>
+      <ul class="mt-3 flex-1 space-y-2 text-sm" role="list">
+        {{ partial "inline/plan-feature.html" "Browse, search and apply to every listing" }}
+        {{ partial "inline/plan-feature.html" (printf "Your top %d matches in full" (int $free.visibleMatches)) }}
+        {{ partial "inline/plan-feature.html" (printf "Save up to %d jobs" (int $free.savedJobsLimit)) }}
+      </ul>
+      <a href="/login/?next=/onboarding/" class="btn-secondary btn-block mt-5">Create a free profile</a>
+    </article>
+    <article class="flex flex-col rounded-xl bg-surface-muted p-5 sm:p-6" data-product="cv-report">
+      <h2 class="text-lg">CV report <span class="font-normal text-secondary">· US$2, one-off</span></h2>
+      <p class="mt-3 flex-1 text-sm text-secondary">An ATS check of your CV against the jobs you match, emailed to you.</p>
+      <a href="/dashboard/#cv" data-login-cta class="btn-secondary btn-block mt-5">Get the report</a>
+    </article>
+  </div>
 </div>
 
-<p id="pricing-provider-hint" class="mx-auto mt-6 max-w-4xl text-center text-sm text-secondary"></p>
+<p id="pricing-provider-hint" class="mt-6 text-center text-sm text-secondary"></p>
 
 <script>
 (function () {
@@ -56,7 +60,7 @@
   })();
   var hint = document.getElementById("pricing-provider-hint");
   if (hint) {
-    hint.textContent = "Pay securely by card or mobile money, depending on your country.";
+    hint.textContent = "Pay securely by card or mobile money.";
   }
   if (!base) return;
   var url = base.replace(/\/$/, "") + "/billing/plans";

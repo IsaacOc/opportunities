@@ -47,6 +47,9 @@ test.describe('site header', () => {
     // intended behaviour once the auth runtime has answered.
     await page.route('**/app/assets/**/*.js', (r) => r.abort());
     await page.addInitScript(() => localStorage.setItem('stawi.authed', '1'));
+    // Only the inline head script may act: the app (which would verify the
+    // session and clear the flag) does not load.
+    await page.route('**/app/assets/**', (r) => r.abort());
     await page.goto('/jobs/');
     const nav = page.getByRole('banner').getByRole('navigation', { name: 'Main' });
     await expect(nav.getByRole('link', { name: 'My shortlist' })).toHaveAttribute('href', '/dashboard/');

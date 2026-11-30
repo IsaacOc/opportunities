@@ -184,9 +184,17 @@ describe('article and status inputs', () => {
 
   it('renders an escaped h1 without the kind badge inside it', () => {
     const html = renderArticle(snap({ title: '<img src=x onerror=alert(1)>' }), '<p>d</p>', NOW);
-    expect(html).toContain(`<h1 class="break-words text-2xl font-bold text-main [overflow-wrap:anywhere] sm:text-3xl">${escapeHtml('<img src=x onerror=alert(1)>')}</h1>`);
+    expect(html).toContain(`<h1 class="mt-4 break-words text-4xl [overflow-wrap:anywhere] sm:text-5xl">${escapeHtml('<img src=x onerror=alert(1)>')}</h1>`);
     expect(html).not.toContain('<img src=x');
     expect(html).toContain('Full-time');
     expect(html).not.toContain('full_time');
+  });
+
+  it('mirrors the island: facts, the destination on the apply button, a phone apply bar', () => {
+    const html = renderArticle(snap(), '<p>d</p>', NOW);
+    expect(html).toContain('data-testid="job-facts"');
+    expect(html.match(/data-testid="apply-button"/g)).toHaveLength(2);
+    expect(html).toMatch(/Apply on [a-z0-9.-]+\./);
+    expect(html).toContain('lg:hidden');
   });
 });

@@ -1,3 +1,5 @@
+import { islandQuery } from '../../ui/app/src/components/listing/listingState';
+
 // Edge-cache key helpers for server-rendered HTML.
 
 /**
@@ -16,21 +18,13 @@ export function buildId(shellHtml: string): string {
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
-/** Query params the list islands read (JobList: cursor/page; CategoryPage: kind). */
-export const ISLAND_PARAMS = ['cursor', 'page', 'kind'] as const;
-
-/** The page's query string reduced to ISLAND_PARAMS, in a fixed order. */
+/**
+ * The page's query string reduced to the params the list islands read, in a
+ * fixed order (one definition with the island: listingState.islandQuery).
+ */
 export function islandSearch(url: URL): string {
-  const kept = new URLSearchParams();
-  for (const k of ISLAND_PARAMS) {
-    const v = url.searchParams.get(k);
-    if (v) kept.set(k, v);
-  }
-  const q = kept.toString();
-  return q ? `?${q}` : '';
+  return islandQuery(url.search);
 }
-
-
 /**
  * A Link header that preloads the shell's stylesheet (the versioned
  * /css/main.css). Sent with server-rendered HTML so the browser, and
