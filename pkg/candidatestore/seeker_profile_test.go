@@ -99,3 +99,25 @@ func TestRemoteOnlyStated(t *testing.T) {
 		require.Equal(t, want, candidatestore.RemoteOnlyStated(text), text)
 	}
 }
+
+func TestSeekerProfileFromFields_ManagersAndGenericTitles(t *testing.T) {
+	p := candidatestore.SeekerProfileFromFields(&candidatestore.ProfileFields{
+		CurrentTitle: "Regional Sales Manager", Seniority: "Senior", YearsExperience: 13,
+		PreferredRoles: []string{"Associate", "Volunteer", "Head of Sales"},
+	})
+	require.True(t, p.Manages)
+	require.Equal(t, matching.BandLead, p.Band, "a manager is at least lead level")
+	require.Equal(t, []string{"Regional Sales Manager", "Head of Sales"}, p.Titles, "generic titles are dropped")
+	require.Equal(t, []string{"Regional Sales Manager"}, p.CurrentTitles, "current titles: target and current only")
+
+	ic := candidatestore.SeekerProfileFromFields(&candidatestore.ProfileFields{CurrentTitle: "M&E Specialist", YearsExperience: 10})
+	require.False(t, ic.Manages)
+
+	// A supervisor leads a shift, not a function: not a manager, and the
+	// title does not lift them to lead level.
+	sup := candidatestore.SeekerProfileFromFields(&candidatestore.ProfileFields{CurrentTitle: "Warehouse Supervisor", YearsExperience: 7})
+	require.False(t, sup.Manages)
+	require.True(t, sup.Supervises, "a supervisor still steps down mildly to frontline titles")
+	require.Equal(t, matching.BandSenior, sup.Band)
+	require.False(t, p.Supervises)
+}
