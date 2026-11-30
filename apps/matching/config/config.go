@@ -127,6 +127,15 @@ type CandidatesConfig struct {
 	// MatchingFanOutEnabled defaults OFF (product: invoke-only matching).
 	// Set true to re-enable live Path A fan-out as jobs arrive.
 	MatchingFanOutEnabled bool `env:"MATCHING_FANOUT_ENABLED" envDefault:"false"`
+	// POST /_admin/matches/refanout re-publishes fan-out for live listings
+	// after a matching rule change. Batch caps one call; rate bounds publishes
+	// per second so the consumer is not flooded.
+	MatchingRefanOutMaxBatch   int     `env:"MATCHING_REFANOUT_MAX_BATCH"    envDefault:"500"`
+	MatchingRefanOutRatePerSec float64 `env:"MATCHING_REFANOUT_RATE_PER_SEC" envDefault:"50"`
+	// MatchingRefanOutPublishURI is the queue URI re-fan-out publishes to
+	// (default: OPPORTUNITY_FANOUT_QUEUE_URI). Set it when that is a pull
+	// subscription URI that cannot be used for publishing.
+	MatchingRefanOutPublishURI string `env:"MATCHING_REFANOUT_PUBLISH_URI" envDefault:""`
 
 	// PlansURL is embedded into the weekly-jobs-digest event so the
 	// notification service's email template doesn't have to assume the
