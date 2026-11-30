@@ -28,7 +28,7 @@ import {
   type SourceTraceResponse,
   type UpdateSourceRequest,
 } from "@/api/admin-client";
-import { Button, Card, ErrorBlock, LoadingSkeleton, StatusBadge, useToast } from "@/components/ui";
+import { Button, Card, ErrorBlock, LoadingSkeleton, StatusBadge, useToast, ScrollTable } from "@/components/ui";
 
 const fieldStyle: React.CSSProperties = {
   width: "100%",
@@ -149,14 +149,14 @@ export function SourceTrace() {
         </Link>
         <h1 style={{ margin: "0.35rem 0 0.25rem" }}>
           {s.name || s.id}{" "}
-          <small style={{ color: "#666", fontWeight: "normal" }}>
+          <small style={{ color: "var(--c-text-secondary)", fontWeight: "normal" }}>
             ({s.type})
           </small>
         </h1>
         <p style={{ margin: "0 0 0.5rem" }}>
           <strong>{s.base_url}</strong>
           {s.listing_path ? (
-            <span style={{ color: "#666" }}> + {s.listing_path}</span>
+            <span style={{ color: "var(--c-text-secondary)" }}> + {s.listing_path}</span>
           ) : null}{" "}
           · {s.country || "—"} ·{" "}
           <StatusBadge
@@ -330,17 +330,13 @@ export function SourceTrace() {
 
       {tab === "overview" && (
         <div
-          style={{
-            display: "grid",
-            gap: "1rem",
-            gridTemplateColumns: "minmax(0,1fr) minmax(0,1.2fr)",
-          }}
+          className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]"
         >
           <Card>
             <h2 style={{ marginTop: 0, fontSize: "1rem" }}>24h summary</h2>
             {trace.isLoading && <p>Loading…</p>}
             {summary && (
-              <table>
+              <ScrollTable>
                 <tbody>
                   <tr>
                     <td>Crawl jobs</td>
@@ -361,7 +357,7 @@ export function SourceTrace() {
                     <td>{summary.variants_rejected}</td>
                   </tr>
                 </tbody>
-              </table>
+              </ScrollTable>
             )}
             {summary &&
               Object.keys(summary.rejection_reasons ?? {}).length > 0 && (
@@ -386,7 +382,7 @@ export function SourceTrace() {
                     fontSize: "0.75rem",
                     overflow: "auto",
                     maxHeight: 200,
-                    background: "#f8fafc",
+                    background: "var(--c-bg)",
                     padding: "0.5rem",
                     borderRadius: 4,
                   }}
@@ -410,7 +406,7 @@ export function SourceTrace() {
                 No crawls in the window.
               </p>
             ) : (
-              <table>
+              <ScrollTable>
                 <thead>
                   <tr>
                     <th>Scheduled</th>
@@ -435,7 +431,7 @@ export function SourceTrace() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </ScrollTable>
             )}
           </Card>
         </div>
@@ -561,7 +557,7 @@ export function SourceTrace() {
                   fontSize: "0.75rem",
                   overflow: "auto",
                   maxHeight: 420,
-                  background: "#f8fafc",
+                  background: "var(--c-bg)",
                   padding: "0.75rem",
                   borderRadius: 4,
                 }}
@@ -576,7 +572,7 @@ export function SourceTrace() {
               <div style={{ padding: "0.75rem 1rem 0" }}>
                 <h2 style={{ margin: 0, fontSize: "1rem" }}>Version history</h2>
               </div>
-              <table>
+              <ScrollTable>
                 <thead>
                   <tr>
                     <th>Ver</th>
@@ -629,7 +625,7 @@ export function SourceTrace() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </ScrollTable>
             </Card>
           )}
         </div>
@@ -667,7 +663,7 @@ export function SourceTrace() {
               No crawl runs yet.
             </p>
           ) : (
-            <table>
+            <ScrollTable>
               <thead>
                 <tr>
                   <th>ID</th>
@@ -702,7 +698,7 @@ export function SourceTrace() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ScrollTable>
           )}
         </Card>
       )}
@@ -762,11 +758,7 @@ function SettingsForm({
       }}
     >
       <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "1fr 1fr",
-          gap: "0.75rem",
-        }}
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2"
       >
         <div>
           <label style={{ fontSize: "0.8rem", fontWeight: 600 }}>Name</label>

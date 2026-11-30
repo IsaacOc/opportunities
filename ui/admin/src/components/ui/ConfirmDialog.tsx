@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
-import { useEscapeKey } from "@/hooks/useEscapeKey";
 import { useScrollLock } from "@/hooks/useScrollLock";
 
 interface ConfirmDialogProps {
@@ -29,8 +28,8 @@ export function ConfirmDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
 
+  // The trap handles Escape too; a second listener would cancel twice.
   useFocusTrap(dialogRef, open, onCancel);
-  useEscapeKey(onCancel, open);
   useScrollLock(open);
 
   useEffect(() => {
@@ -42,23 +41,9 @@ export function ConfirmDialog({
   if (!open) return null;
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 1000,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        animation: "fadeIn 0.15s ease-out",
-      }}
-    >
+    <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4">
       <div
-        style={{
-          position: "absolute",
-          inset: 0,
-          background: "rgba(0,0,0,0.35)",
-        }}
+        className="absolute inset-0 bg-black/40"
         onClick={(e) => {
           if (e.target === e.currentTarget) onCancel();
         }}
@@ -69,78 +54,27 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-title"
         aria-describedby="confirm-message"
-        style={{
-          position: "relative",
-          background: "var(--c-surface)",
-          borderRadius: "var(--radius-lg)",
-          boxShadow: "0 8px 30px rgba(0,0,0,0.18)",
-          padding: "1.25rem",
-          maxWidth: 420,
-          width: "90%",
-          animation: "slideUp 0.2s ease-out",
-        }}
+        className="relative w-full max-w-md rounded-xl bg-surface p-6 shadow-lift"
       >
-        <h2
-          id="confirm-title"
-          style={{ margin: "0 0 0.5rem", fontSize: "1.05rem" }}
-        >
+        <h2 id="confirm-title" className="text-xl">
           {title}
         </h2>
-
-        <p
-          id="confirm-message"
-          style={{
-            margin: 0,
-            color: "var(--c-text-secondary)",
-            fontSize: "0.9rem",
-          }}
-        >
+        <p id="confirm-message" className="mt-2 text-secondary">
           {message}
         </p>
-
-        <div
-          style={{
-            marginTop: "1.25rem",
-            display: "flex",
-            gap: "0.5rem",
-            justifyContent: "flex-end",
-          }}
-        >
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={busy}
-            style={{
-              padding: "0.35rem 0.8rem",
-              borderRadius: "var(--radius-md)",
-              border: "1px solid var(--c-border)",
-              background: "var(--c-surface)",
-              cursor: "pointer",
-              fontSize: "0.85rem",
-            }}
-          >
+        <div className="mt-6 flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={onCancel} disabled={busy} className="btn-secondary btn-sm">
             {cancelLabel}
           </button>
-
           <button
             ref={confirmRef}
             type="button"
             onClick={onConfirm}
             disabled={busy}
-            style={{
-              padding: "0.35rem 0.8rem",
-              borderRadius: "var(--radius-md)",
-              border: "none",
-              background:
-                variant === "danger" ? "var(--c-danger)" : "var(--c-primary)",
-              color: "#fff",
-              cursor: "pointer",
-              fontSize: "0.85rem",
-              fontWeight: 500,
-              opacity: busy ? 0.6 : undefined,
-            }}
+            aria-busy={busy || undefined}
+            className={`${variant === "danger" ? "btn-danger" : "btn-primary"} btn-sm`}
           >
-            {busy ? "Processing…" : confirmLabel}
+            {busy ? "Working…" : confirmLabel}
           </button>
         </div>
       </div>

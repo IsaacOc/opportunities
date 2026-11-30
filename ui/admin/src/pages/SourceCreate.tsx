@@ -204,12 +204,7 @@ export function SourceCreate() {
           </div>
 
           <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "1fr 1fr",
-              gap: "0.75rem",
-              marginBottom: "0.85rem",
-            }}
+            className="mb-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2"
           >
             <div>
               <label style={labelStyle} htmlFor="name">

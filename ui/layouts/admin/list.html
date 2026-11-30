@@ -5,6 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="robots" content="noindex,nofollow" />
   <title>{{ hugo.Data.brand.adminName }}</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/plus-jakarta-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  {{/* Same theme switch as the site (ThemeProvider / head.html). */}}
+  <script>
+    (function () {
+      try {
+        var v = localStorage.getItem('stawi-theme');
+        if (v === 'dark' || (!v && window.matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('dark');
+      } catch (e) {}
+    })();
+  </script>
 
   <!-- Runtime config consumed by the React admin app (see
        ui/admin/src/utils/config.ts). Same shape as the candidate app's
@@ -42,7 +53,7 @@
       {{ with (index . "main.css") }}<link rel="stylesheet" href="/{{ . }}">{{ end }}
       {{ with (index . "main.js") }}<script type="module" src="/{{ . }}"></script>{{ end }}
     {{ else }}
-      <p style="color:red">Admin bundle missing — run <code>cd ui/admin &amp;&amp; npm run build</code>.</p>
+      <p>Admin bundle missing. Run <code>cd ui/admin &amp;&amp; npm run build</code>.</p>
     {{ end }}
   {{ end }}
 </head>

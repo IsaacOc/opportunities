@@ -22,17 +22,33 @@ export function authMode(): AuthMode {
   return "none";
 }
 
+/**
+ * The OIDC callback URL. The configured one (VITE_OIDC_REDIRECT_URI, the
+ * callback registered on the Hydra client) is used on its own host; on any
+ * other host (a preview deploy, local e2e) sign-in returns to that host's
+ * own /ats/auth/callback/, so it never bounces the browser to production.
+ */
+export function oidcRedirectUri(configured: string | undefined, origin: string, base: string): string {
+  const derived = origin ? `${origin}${base}auth/callback/` : "";
+  if (!configured) return derived;
+  try {
+    return !origin || new URL(configured).origin === origin ? configured : derived;
+  } catch {
+    return derived;
+  }
+}
+
 export function getAuthRuntime(): AuthRuntime | null {
   if (runtime) return runtime;
   if (authMode() !== "oidc") return null;
   const issuer = env("VITE_OIDC_ISSUER");
   const clientId = env("VITE_OIDC_CLIENT_ID");
   const installationId = env("VITE_OIDC_INSTALLATION_ID") || clientId;
-  const redirectUri =
-    env("VITE_OIDC_REDIRECT_URI") ||
-    (typeof window !== "undefined"
-      ? `${window.location.origin}${import.meta.env.BASE_URL}auth/callback/`
-      : "");
+  const redirectUri = oidcRedirectUri(
+    env("VITE_OIDC_REDIRECT_URI"),
+    typeof window !== "undefined" ? window.location.origin : "",
+    import.meta.env.BASE_URL,
+  );
   runtime = createAuthRuntime({
     clientId,
     installationId,

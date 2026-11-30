@@ -126,6 +126,17 @@ jobs:
           cd ui/e2e
           npx playwright test
 
+      # The deploy contract (contract/*.test.mjs) against the same build on
+      # wrangler pages dev: every SPA's scripts and styles are served as
+      # themselves, never as the HTML shell.
+      - name: Deploy contract (SPA assets)
+        run: |
+          cd ui/e2e
+          WRANGLER_SEND_METRICS=false npx wrangler pages dev ../public --port 8799 --ip 127.0.0.1 --compatibility-date=2026-11-01 > /tmp/wrangler-contract.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8799/ >/dev/null && break; sleep 1; done
+          BASE_URL=http://127.0.0.1:8799 npm run contract
+          kill %1 || true
+
       - name: Lighthouse budget gate (/jobs/ and a job page, mobile)
         env:
           CI: '1'
@@ -197,7 +208,7 @@ jobs:
           WRANGLER_SEND_METRICS: 'false'
         run: |
           cd ui/e2e
-          npx playwright test tests/visual.spec.ts tests/visual-app.spec.ts
+          npx playwright test tests/visual.spec.ts tests/visual-app.spec.ts tests/visual-hire.spec.ts
 
       - name: Upload diffs
         if: failure()
