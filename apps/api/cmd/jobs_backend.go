@@ -21,6 +21,8 @@ import (
 	"github.com/pitabwire/util"
 	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/roles"
 )
 
 // job is the canonical in-memory representation shared by all endpoint
@@ -715,7 +717,9 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 		q, terms = anyTermsQuery(r.AnyTerms)
 		anyMode = len(terms) > 0
 	} else if q != "" {
-		terms = []string{q}
+		// The occupation's other names (roles.QueryVariants) match too:
+		// "mpishi" finds a Cook, "askari" a Security Guard.
+		terms = append([]string{q}, roles.QueryVariants(q, maxQueryVariants)...)
 	}
 	limit := r.Limit
 	if limit <= 0 {
@@ -782,6 +786,26 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 				tsqFn = "websearch_to_tsquery"
 			}
 			tsq := tsqFn + `('english', $` + intToStr(qIdx) + `)`
+			if !anyMode {
+				// Each other name of an occupation the query names is an
+				// alternative match (tsquery OR). The name is matched as a
+				// phrase, so "house help" needs those words together, not
+				// "in-house" anywhere and "help" anywhere else.
+				// The rest of the query (a town, say) still matches as
+				// plain words.
+				if alts := roles.Alternatives(tsText, maxQueryVariants); len(alts) > 0 {
+					for _, a := range alts {
+						args = append(args, a.Name)
+						alt := `phraseto_tsquery('english', $` + intToStr(len(args)) + `)`
+						if a.Rest != "" {
+							args = append(args, a.Rest)
+							alt = `(` + alt + ` && plainto_tsquery('english', $` + intToStr(len(args)) + `))`
+						}
+						tsq += ` || ` + alt
+					}
+					tsq = `(` + tsq + `)`
+				}
+			}
 			where += ` AND search_tsv @@ ` + tsq
 			titleMatch = titleMatchExpr(tsq)
 			score = `ts_rank(search_tsv, ` + tsq + `)`
