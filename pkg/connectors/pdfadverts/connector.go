@@ -54,6 +54,10 @@ const (
 	DocFetchFailed = "fetch_failed"
 	DocClosed      = "closed" // robots.txt or terms refused it
 	DocNoPosts     = "no_posts"
+	// DocIndexEmpty counts a pass whose index yielded no document: the
+	// publisher has nothing up, or a hop (a link pattern, a scope tied to
+	// a page builder's element id) no longer matches its page.
+	DocIndexEmpty = "index_empty"
 )
 
 // PostEmitted is the post outcome of an emitted post; the others are the
@@ -202,11 +206,15 @@ func (it *iter) Next(ctx context.Context) bool {
 			return false
 		}
 		it.cur.Discovered, it.cur.Pending = true, docs
-		util.Log(ctx).WithField("source_id", it.src.ID).WithField("profile", it.p.ID).
-			WithField("documents", len(docs)).Info("pdf_adverts: index read")
+		log := util.Log(ctx).WithField("source_id", it.src.ID).WithField("profile", it.p.ID).
+			WithField("documents", len(docs))
 		if len(docs) == 0 {
+			it.countDoc(DocIndexEmpty)
+			log.Warn("pdf_adverts: index yielded no documents; the profile's hops may no longer match the page")
 			it.done = true
+			return true
 		}
+		log.Info("pdf_adverts: index read")
 		return true
 	}
 	if len(it.cur.Pending) == 0 {
@@ -272,7 +280,9 @@ func (it *iter) discover(ctx context.Context) ([]string, error) {
 }
 
 // selectLinks returns the page's links the hop selects, in page order,
-// at most hop.max.
+// at most hop.max. A link is an anchor's href or an embedded document
+// (object data, embed or iframe src: a PDF shown in the page), resolved
+// against the page's <base href> when it has one.
 func selectLinks(body []byte, pageURL string, hop compiledHop) ([]string, error) {
 	base, err := url.Parse(pageURL)
 	if err != nil {
@@ -282,11 +292,26 @@ func selectLinks(body []byte, pageURL string, hop compiledHop) ([]string, error)
 	if err != nil {
 		return nil, fmt.Errorf("parse page: %w", err)
 	}
+	if href, ok := dom.Find("base[href]").First().Attr("href"); ok {
+		if b, err := url.Parse(strings.TrimSpace(href)); err == nil {
+			base = base.ResolveReference(b)
+		}
+	}
 	var out []string
 	seen := map[string]bool{}
-	dom.Find("a[href]").EachWithBreak(func(_ int, a *goquery.Selection) bool {
-		href, _ := a.Attr("href")
-		ref, err := url.Parse(strings.TrimSpace(href))
+	within := dom.Selection
+	if hop.scope != "" {
+		within = dom.Find(hop.scope)
+	}
+	within.Find("a[href], object[data], embed[src], iframe[src]").EachWithBreak(func(_ int, el *goquery.Selection) bool {
+		var raw string
+		for _, attr := range []string{"href", "data", "src"} {
+			if v, ok := el.Attr(attr); ok {
+				raw = v
+				break
+			}
+		}
+		ref, err := url.Parse(strings.TrimSpace(raw))
 		if err != nil {
 			return true
 		}
