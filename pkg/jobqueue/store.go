@@ -303,6 +303,17 @@ var systemHiddenReasons = []string{"smoke-test source", reconcileHiddenReason, e
 // systemHiddenReasonPrefix: DeactivateSource reasons ("source stopped: ...").
 const systemHiddenReasonPrefix = "source stopped"
 
+// HeldHiddenReason is the hidden_reason of a listing held as a suspected
+// scam for reason (crawlaccept hold reasons), "" for none. It is not a
+// system reason, so crawls keep the listing hidden and an admin unhide
+// releases it for good.
+func HeldHiddenReason(reason string) string {
+	if reason == "" {
+		return ""
+	}
+	return "held: suspected scam (" + reason + ")"
+}
+
 // moderatedSQL is the predicate "this row is hidden by a moderator" for the
 // opportunities table or alias a.
 func moderatedSQL(a string) string {
@@ -331,6 +342,11 @@ type Canonical struct {
 	// when this observation carries no deadline, a stored one matching that
 	// default is cleared rather than kept.
 	BoardDefaultDeadline bool
+	// HoldReason, when set, keeps a new listing off the site as a suspected
+	// scam (crawlaccept.HoldReason): it is stored hidden with this as its
+	// hidden_reason, which a crawl never clears, until a moderator unhides
+	// it. A listing already in the catalogue is not held again.
+	HoldReason string
 }
 
 // SetEmbedding writes a pgvector embedding for an opportunity. Fail-open
@@ -472,6 +488,17 @@ const staleDeadlineSQL = `(EXCLUDED.deadline IS NULL AND opportunities.deadline 
 // only fills what the creator left empty.
 const ownsRowSQL = `(opportunities.source_id IS NULL OR opportunities.source_id = ?)`
 
+// ownerStatesPaySQL is true when the sighting comes from the source that
+// owns the row and states pay: its figures replace the stored ones (a
+// misread no longer sticks), where other sources only raise them.
+const ownerStatesPaySQL = `(` + ownsRowSQL + ` AND (EXCLUDED.amount_min IS NOT NULL OR EXCLUDED.amount_max IS NOT NULL))`
+
+// ownerMaxSQL is the maximum an owner's sighting leaves: one that states
+// only a minimum keeps a stored maximum still at or above it and clears
+// one below it (never min > max).
+const ownerMaxSQL = `CASE WHEN EXCLUDED.amount_max IS NULL AND opportunities.amount_max >= EXCLUDED.amount_min
+	THEN opportunities.amount_max ELSE EXCLUDED.amount_max END`
+
 // staleRegionSQL is true when the stored region is a board's "no location"
 // placeholder (domain.PlaceholderCountryName) and the new observation has a
 // real country and no region of its own.
@@ -563,10 +590,10 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			canonical_id, slug, kind, source_id, title, description, how_to_apply, issuing_entity,
 			country, region, city, remote, apply_url, posted_at, deadline, currency,
 			amount_min, amount_max, employment_type, seniority, geo_scope, status,
-			first_seen_at, last_seen_at, attributes, hidden)
+			first_seen_at, last_seen_at, attributes, hidden, hidden_reason)
 		VALUES (?, ?, ?, ?, ?, NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), NULLIF(?,''),
 			NULLIF(?,''), ?, ?, ?, ?, NULLIF(?,''), NULLIF(?,0), NULLIF(?,0),
-			NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), 'active', ?, ?, ?::jsonb, ?)
+			NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), 'active', ?, ?, ?::jsonb, ?, NULLIF(?,''))
 		ON CONFLICT (canonical_id) DO UPDATE SET
 			title=CASE WHEN `+ownsRowSQL+` THEN COALESCE(NULLIF(EXCLUDED.title,''),opportunities.title) ELSE opportunities.title END,
 			description=CASE WHEN length(COALESCE(EXCLUDED.description,'')) > length(COALESCE(opportunities.description,'')) THEN EXCLUDED.description ELSE opportunities.description END,
@@ -583,8 +610,8 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			posted_at=COALESCE(EXCLUDED.posted_at,opportunities.posted_at),
 			deadline=`+keepDestination("deadline", "deadline", "CASE WHEN "+staleDeadline+" THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END")+`,
 			currency=`+keepDestination("salary", "currency", "COALESCE(EXCLUDED.currency,opportunities.currency)")+`,
-			amount_min=`+keepDestination("salary", "amount_min", "GREATEST(COALESCE(EXCLUDED.amount_min,0),COALESCE(opportunities.amount_min,0))")+`,
-			amount_max=`+keepDestination("salary", "amount_max", "GREATEST(COALESCE(EXCLUDED.amount_max,0),COALESCE(opportunities.amount_max,0))")+`,
+			amount_min=`+keepDestination("salary", "amount_min", "CASE WHEN "+ownerStatesPaySQL+" THEN EXCLUDED.amount_min ELSE GREATEST(COALESCE(EXCLUDED.amount_min,0),COALESCE(opportunities.amount_min,0)) END")+`,
+			amount_max=`+keepDestination("salary", "amount_max", "CASE WHEN "+ownerStatesPaySQL+" THEN "+ownerMaxSQL+" ELSE GREATEST(COALESCE(EXCLUDED.amount_max,0),COALESCE(opportunities.amount_max,0)) END")+`,
 			employment_type=COALESCE(EXCLUDED.employment_type,opportunities.employment_type),
 			seniority=COALESCE(EXCLUDED.seniority,opportunities.seniority), geo_scope=COALESCE(EXCLUDED.geo_scope,opportunities.geo_scope),
 			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunities.last_seen_at),
@@ -598,8 +625,8 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			canonicalID, slug, c.Kind, c.SourceID, c.Title, description, c.HowToApply, c.IssuingEntity,
 			c.Country, c.Region, c.City, c.Remote, c.ApplyURL, c.PostedAt, c.Deadline, c.Currency,
 			c.AmountMin, c.AmountMax, c.EmploymentType, c.Seniority, c.GeoScope,
-			c.SeenAt, c.SeenAt, string(rowAttrs), c.SourceID == SmokeTestSourceID,
-			c.SourceID, c.SourceID, c.SourceID, SmokeTestSourceID).Error; err != nil {
+			c.SeenAt, c.SeenAt, string(rowAttrs), c.SourceID == SmokeTestSourceID || c.HoldReason != "", c.HoldReason,
+			c.SourceID, c.SourceID, c.SourceID, c.SourceID, c.SourceID, SmokeTestSourceID).Error; err != nil {
 			return fmt.Errorf("upsert opportunity: %w", err)
 		}
 		if override {

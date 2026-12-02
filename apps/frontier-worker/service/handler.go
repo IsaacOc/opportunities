@@ -289,7 +289,10 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 		if mapErr != nil || opp == nil {
 			continue
 		}
-		if strings.TrimSpace(opp.Title) == "" || strings.TrimSpace(opp.IssuingEntity) == "" {
+		// No employer is no reason to drop a posting here: informal ads
+		// (house help, watchman) often name none, and Accept decides what a
+		// complete record is (with an audit row when it is not).
+		if strings.TrimSpace(opp.Title) == "" {
 			continue
 		}
 		opp.Source = src.Type
@@ -368,6 +371,10 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 			log.WithError(err).Warn("frontier-worker: enqueue variant failed")
 			emitErr = err
 			continue
+		}
+		telemetry.RecordAcceptedEmployer(src.ID, eventPayload.Kind, strings.TrimSpace(eventPayload.IssuingEntity) != "")
+		if eventPayload.HoldReason != "" {
+			telemetry.RecordHeld(eventPayload.Kind, eventPayload.HoldReason)
 		}
 	}
 

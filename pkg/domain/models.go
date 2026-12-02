@@ -144,6 +144,10 @@ type Source struct {
 	HealthScore         float64      `gorm:"type:real;not null;default:1" json:"health_score"`
 	ConsecutiveFailures int          `gorm:"not null;default:0" json:"consecutive_failures"`
 	NeedsTuning         bool         `gorm:"not null;default:false" json:"needs_tuning"`
+	// Informal marks a board of informal classifieds (house help, watchman,
+	// casual ads): every job ad from it is screened for scams, whether or
+	// not it names an employer (crawlaccept hold).
+	Informal bool `gorm:"not null;default:false" json:"informal"`
 	// NeedsTuningAt stamps when needs_tuning was last raised, so the
 	// recipe backfill can re-admit stuck sources after a cooldown instead
 	// of skipping them forever. NULL on sources flagged before the column
@@ -431,6 +435,11 @@ func BuildSlug(kind, title, issuer, hash string) string {
 		connector = "from"
 	}
 	slug := Slugify(title) + "-" + connector + "-" + Slugify(issuer) + "-" + hash
+	if Slugify(issuer) == "" {
+		// A job with no employer (an informal ad): "cook-<hash>", not
+		// "cook-at--<hash>".
+		slug = Slugify(title) + "-" + hash
+	}
 	if len(slug) > 250 {
 		slug = slug[:250]
 	}
