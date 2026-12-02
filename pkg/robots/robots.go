@@ -40,9 +40,12 @@ type Rules struct {
 	crawlDelay time.Duration
 }
 
-// MaxCrawlDelay caps the Crawl-delay the crawler honours: a site asking
-// for more than a minute between requests is still crawled, a minute apart.
-const MaxCrawlDelay = time.Minute
+// MaxCrawlDelay is the longest wait between two requests to a host the
+// crawler supports: the run lease keeps this much slack over a slice (a
+// page may wait this long), and a recipe's delay_ms may not exceed it. A
+// site asking for a longer Crawl-delay is not seeded (the cap would crawl
+// it faster than it asks).
+const MaxCrawlDelay = 2 * time.Minute
 
 // CrawlDelay is the Crawl-delay the chosen group asks for (zero when none).
 // Crawl-delay is not part of RFC 9309, but the crawler honours it as a

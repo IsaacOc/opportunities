@@ -31,6 +31,22 @@ The crawler takes no shortcuts round a site's signals:
   host's robots.txt first (`pkg/robots`: RFC 9309 groups, `*` and `$`,
   path plus query), cached per host for 24h (`CRAWL_RESPECT_ROBOTS`,
   default on). robots.txt itself is fetched paced on the host limiter.
+- **Which sources are crawled** (owner's rule, 2026-11-30, superseding
+  the earlier "seed only when the terms are read and permit it"). A source
+  is crawled unless its terms **clearly forbid** crawling, scraping,
+  automated collection, or reusing or redistributing its content. A missing
+  terms page, one that cannot be read (403, reset, timeout, challenge) and
+  terms with no clause on crawling or reuse all mean crawl, provided
+  robots.txt allows `opportunities-bot` for the URLs used. Technical
+  signals are never bypassed: a Cloudflare, Incapsula or other challenge, a
+  robots.txt disallow, a robots.txt that does not answer (treated as
+  disallowed), a rate limit (429) and Crawl-delay are all obeyed. A general
+  copyright or database-rights notice that does not forbid extraction or
+  reuse is not a prohibition. Sources whose terms clearly forbid stay
+  excluded (Jobberman, BrighterMonday, LinkedIn, Indeed, Fuzu, ZoomTanzania,
+  Great Uganda Jobs, Job in Rwanda, Ethiojobs, GeezJobs, One Acre Fund and
+  the employers listed under the boards below). Each seed's commit records
+  the robots.txt and terms check it was added on.
 - **Terms.** Boards whose terms forbid automated collection are refused at
   the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman,
   BrighterMonday, LinkedIn and Indeed, every domain; and the Oracle
@@ -48,7 +64,14 @@ The crawler takes no shortcuts round a site's signals:
   `_` (after trimming spaces and quotes) is refused rather than read.
 - **Pacing.** One request per host per `CRAWL_HOST_INTERVAL` (1s), raised
   per recipe with `delay_ms` (ReliefWeb 2s), and to the host's robots.txt
-  `Crawl-delay` (capped at 60s) from the request after the robots.txt read.
+  `Crawl-delay` (applied up to 120s, `robots.MaxCrawlDelay`) from the
+  request after the robots.txt read. A seed whose host asks for a
+  Crawl-delay sets `delay_ms` to it, so even the first request is paced
+  (Jobweb Kenya 60s, Opportunities for Young Kenyans 120s). A host asking
+  for more than 120s is not seeded: `delay_ms` above 120s fails recipe
+  validation, since the run lease has only that much slack for a wait. The run
+  lease keeps 60s plus that 120s of slack over a slice, so a page waiting
+  out a Crawl-delay never loses its lease.
 - **Rate limits.** A host answering 429 (robots.txt or a page, after the
   client's retries with back-off and Retry-After; Workday answers bursts
   this way) is asking the crawler to slow down: the run is released with a
@@ -304,6 +327,67 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   page (the ~42 newest jobs, about two days) at one request a minute; a
   slice of 120s then reads a listing and one job, and a pass spans about
   45 slices.
+- **Opportunities for Young Kenyans (KE)** posts jobs as WordPress
+  articles. Its robots.txt asks for `Crawl-delay: 120`, so a pass is one
+  request to the REST API for the newest 100 posts (`delay_ms` 120000), a
+  window that is never reconciled; non-job categories (shortlists,
+  scholarships, CV tips, tenders, scam warnings, forms) are excluded by
+  `categories_exclude`. The employer comes from the post title ("7
+  Vacancies Open At SBM Bank", "Safaricom Hiring ...":
+  `employer_from_title`); a title naming none gives no employer and the
+  accept gate refuses it. The board republishes adverts as new posts (a
+  new URL each time, "-2", "-11"), and the catalogue's identity treats two
+  listings of one source with the same employer and title as two openings,
+  so the recipe collapses them (`list.collapse_reposts`): copies in one
+  response with the same employer and title whose descriptions share at
+  least 90% of their words are one advert, and only the oldest is listed,
+  so a repost seen beside its original never becomes a second listing. A
+  new batch under a generic title ("4 Vacancies Open At Save the
+  Children" with other roles) is a listing of its own. A repost published after the
+  original has left the 100-post window is a new listing; the original,
+  no longer observed, ages out by MaxAge.
+- **Corporate Staffing categories** (drivers, security, hotel,
+  technicians): each category page is a source of its own on the
+  `corporatestaffing-co-ke-category` recipe (the main recipe's fields, the
+  source's base URL as listing, three pages), a window feed. A category's
+  first page reaches back two months, past the main listing's window.
+- **Rwanda MIFOTRA** (`recruitment.mifotra.gov.rw`): the portal's
+  open-advertisements API answers a zlib stream as a JSON object of bytes
+  (`list.encoding: zlib_byte_object`), which the portal's own page
+  inflates; it is a transport encoding, not an access control. Each
+  listing links to the portal's own deep link for the advert (`/?q=` and
+  base64 of `{"id": ...}`, `id_query_link`). The one response is not
+  vouched for as the whole board (unpaginated); listings expire by their
+  closing date.
+- **Uganda Public Service Commission** (`vacancies.psc.go.ug`): its advert
+  list was empty when added and no populated copy has been seen, so the
+  list is a window feed: a pass never takes listings down, and an empty
+  list expires nothing. Adverts leave by MaxAge (they print no structured
+  closing date).
+- **NGO Jobs in Africa**: Yoast sitemap index (`/sitemap_index.xml`, so a
+  renamed or split job sitemap is still found; `sitemap_pattern: noo_job`
+  reads only the job sitemaps), job pages with microdata.
+  The theme fills the address with placeholders ("Abc road", "CF",
+  "3201"); only `addressLocality` (the country) is read.
+- **Keejob (TN)**: its job sitemap and JobPosting JSON-LD; the country is
+  the JSON-LD's own `addressCountry` (through `country_code`). Its terms say the site's content and
+  database are protected by intellectual property law but forbid neither
+  extraction nor reuse, and the site publishes its offers for machines
+  (RSS, Markdown, llms.txt).
+- **Batch 4 employer boards** (2026-11-30): Diageo (EABL's Kenyan and
+  Tanzanian roles), PwC (experienced and campus), Unilever, Mastercard
+  and AstraZeneca (careers and emerging talent) on Workday, all
+  Africa-filtered (`africaFilteredBoards`: about 7,100 postings worldwide
+  that are never read in full); Capitec and
+  Sappi on SuccessFactors; Talent Safari, thndr and Taptap Send on Ashby;
+  Thunes and NewGlobe on Greenhouse. Their terms pages could not be read
+  or say nothing on crawling. Not added: Citi (robots.txt closes its board
+  and its terms forbid scraping), GE HealthCare (terms forbid systematic
+  extraction), Abbott and NMI (terms allow only non-commercial use), Gold
+  Fields (three South African roles whose address is truncated to "So",
+  which would read as Somalia), DHL (a Phenom site: no engine, and about
+  5,000 page reads of 1.2 MB for some 80 African roles) and Somali Jobs
+  (its list loads only through a CSRF-token POST, with no sitemap).
 - **SAP SuccessFactors career sites** (`successfactors-sitemap`, and
   `successfactors-sitemap-africa` with the Africa filter for global
   employers): the site's own sitemap and the microdata on each job page
@@ -329,7 +413,7 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
 - **Taleo** is not supported. The engine would be built only for two or
   more permitted tenants; on 2026-11-30 there were none (Britam and Aga
   Khan University forbid reuse, WHO and FAO allow only non-commercial use,
-  Equity Bank's terms could not be read).
+  and Equity Bank's board answers the bot with an Incapsula challenge).
 - PDF adverts (county boards, DPSA circulars) are not crawled yet: see
   [pdf-adverts-design.md](./pdf-adverts-design.md).
 
@@ -409,7 +493,8 @@ lists only that location, server side). The host must be on
   every detail, ends the run in the `robots_disallowed` wait.
 - **Frontier.** Leave `frontier_enabled` off: the frontier would fetch the
   career-site page, a script-only page with no structured data.
-- **Terms.** Seed only employers whose terms permit it. IOM, Save the
+- **Terms.** Seed every employer whose terms do not clearly forbid it
+  (the rule under Politeness and honesty). IOM, Save the
   Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank forbid commercial
   reuse or robots (read 2026-11-30): they are on the `crawlpolicy` deny list
   (`ForbiddenOracleSites`), so the shared client refuses them at fetch time
