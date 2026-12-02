@@ -126,7 +126,8 @@ var reYears = regexp.MustCompile(`\d+`)
 var reNotATitle = regexp.MustCompile(`(?i)\b(roles|positions|opportunities|jobs)\b|-track\b`)
 
 func looksLikeTitle(t string) bool {
-	return !reNotATitle.MatchString(t) && !genericTitles[strings.ToLower(strings.TrimSpace(t))] && len(strings.Fields(t)) <= 8
+	return !reNotATitle.MatchString(t) && !genericTitles[strings.ToLower(strings.TrimSpace(t))] &&
+		!domain.IsEmploymentType(t) && len(strings.Fields(t)) <= 8
 }
 
 // genericTitles name no occupation: matching on them pulls in any field.
