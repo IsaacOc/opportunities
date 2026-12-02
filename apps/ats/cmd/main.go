@@ -199,8 +199,21 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	} else {
 		log.Warn("ats: POSTS_ENABLED=false — free job posting is off")
 	}
+	// Job posts by WhatsApp/SMS: off unless POSTS_INTAKE_ENABLED and the rx
+	// route's queue are set (service-notification owns the number).
+	var drafts repository.PostDraftRepository
+	var intakeOpts []frame.Option
+	intakeURL := strings.TrimSpace(cfg.PostsIntakeQueueURL)
+	switch {
+	case !cfg.PostsIntakeEnabled:
+	case posts == nil || intakeURL == "":
+		log.Warn("ats: POSTS_INTAKE_ENABLED needs posting on and POSTS_INTAKE_QUEUE_URL; intake stays off")
+	default:
+		drafts = repository.NewPostDraftRepository(dbPool, registry)
+	}
 	biz := business.NewService(business.Deps{
-		Posts: posts,
+		Posts:  posts,
+		Drafts: drafts,
 		PostLimits: repository.PostLimits{
 			PerPosterPerDay: cfg.PostsPerPosterDaily, OpenPerPoster: cfg.PostsOpenMax, GlobalPerDay: cfg.PostsGlobalDaily,
 		},
@@ -231,6 +244,20 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		SiteBaseURL: cfg.PublicSiteURL,
 	})
 
+	if drafts != nil {
+		intakeOpts = append(intakeOpts, frame.WithRegisterSubscriber(handlers.IntakeQueue, intakeURL, handlers.IntakeHandler{Service: biz, Partition: cfg.PostsIntakePartitionID}))
+		if notifyClient != nil {
+			// The replies' templates (English and Swahili, SMS and WhatsApp).
+			if err := notify.EnsureDefinitions(ctx, notifyClient, notify.IntakeCatalog(
+				cfg.MessageTemplatePostIntakeLink, cfg.MessageTemplatePostIntakeHelp, cfg.PublicSiteURL)); err != nil {
+				log.WithError(err).Warn("ats: post intake reply templates not ensured; replies wait in the outbox")
+			}
+		} else {
+			log.Warn("ats: post intake on without NOTIFICATION_SERVICE_URI: replies wait in the outbox")
+		}
+		log.Info("ats: job posts by WhatsApp/SMS enabled")
+	}
+
 	// Background outbox drain (email/ICS).
 	poll := time.Duration(cfg.OutboxPollIntervalSeconds) * time.Second
 	if poll <= 0 {
@@ -243,6 +270,8 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
 		InviteTemplate:      cfg.MessageTemplateWorkspaceInvite,
 		ProposedTemplate:    cfg.MessageTemplateInterviewProposed,
+		IntakeLinkTemplate:  cfg.MessageTemplatePostIntakeLink,
+		IntakeHelpTemplate:  cfg.MessageTemplatePostIntakeHelp,
 		Listings:            listings,
 		Interval:            poll,
 	}
@@ -281,6 +310,11 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 			case <-bgCtx.Done():
 				return nil
 			case <-t.C:
+				if n, err := biz.PurgeDrafts(bgCtx); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: draft purge failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("purged", n).Info("ats: expired message drafts deleted")
+				}
 				if n, err := biz.ExpirePosts(bgCtx, 200); err != nil {
 					util.Log(bgCtx).WithError(err).Warn("ats: post expiry sweep failed")
 				} else if n > 0 {
@@ -319,6 +353,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if err != nil {
 		return nil, err
 	}
+	queueOpts = append(queueOpts, intakeOpts...)
 	return append(queueOpts,
 		frame.WithHTTPHandler(httpmw.CORS(origins, mux)),
 		background.Option(outboxLoop, sweepLoop, postExpiryLoop),
