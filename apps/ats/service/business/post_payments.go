@@ -36,6 +36,10 @@ type PostPayment struct {
 	USDCents    int
 	Days        int
 	Posts       int
+	// AmountMinor / Currency are what the poster is charged (hundredths
+	// of the currency unit): the local price of their country, or USD.
+	AmountMinor int64
+	Currency    string
 }
 
 // PostReminderLead is how long before a post ends its poster is told, with
@@ -122,13 +126,20 @@ func (s *Service) freePostAvailable(ctx context.Context, profileID string) (bool
 }
 
 // startPostCheckout opens a hosted checkout for product and records it in
-// the ledger (keyed by the poster's profile id).
+// the ledger (keyed by the poster's profile id). The price is the local
+// price of the payer's country, or USD (the payer on ctx: billing.WithPayer).
 func (s *Service) startPostCheckout(ctx context.Context, profileID string, product billing.PostingProduct) (*PostPayment, error) {
 	if !s.paymentsOn() {
 		return nil, fmt.Errorf("%w: paid posts are not available yet", models.ErrUnavailable)
 	}
+	payer := billing.PayerFromContext(ctx)
+	price, err := billing.PriceIn(product.Plan, payer.Country, payer.Currency)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", models.ErrInvalid, err)
+	}
 	res, err := s.PostCheckout.CreateCheckout(ctx, billing.CheckoutRequest{
 		CandidateID: profileID, ProfileID: profileID, Plan: product.Plan,
+		Country: payer.Country, Currency: price.Currency,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: could not start checkout: %w", models.ErrUnavailable, err)
@@ -136,9 +147,14 @@ func (s *Service) startPostCheckout(ctx context.Context, profileID string, produ
 	if res.PromptID == "" || res.RedirectURL == "" || res.Status == billing.StatusFailed {
 		return nil, fmt.Errorf("%w: could not start checkout: %s", models.ErrUnavailable, res.Error)
 	}
+	amountMinor, currency := price.AmountMinor, price.Currency
+	if res.AmountMinor > 0 && res.Currency != "" {
+		amountMinor, currency = res.AmountMinor, res.Currency
+	}
 	if err := s.PostLedger.Create(ledgerScope(ctx), billing.Checkout{
 		PromptID: res.PromptID, CandidateID: profileID, PlanID: string(product.ID), Route: string(res.Route),
-		Status: billing.StatusPending, AmountCents: int64(product.USDCents), Currency: product.Currency,
+		Status: billing.StatusPending, AmountCents: amountMinor, Currency: currency,
+		Country:     payer.Country,
 		RedirectURL: res.RedirectURL,
 	}); err != nil {
 		return nil, err
@@ -146,6 +162,7 @@ func (s *Service) startPostCheckout(ctx context.Context, profileID string, produ
 	return &PostPayment{
 		PromptID: res.PromptID, ProductID: string(product.ID), RedirectURL: res.RedirectURL,
 		USDCents: product.USDCents, Days: product.Days, Posts: product.Posts,
+		AmountMinor: amountMinor, Currency: currency,
 	}, nil
 }
 

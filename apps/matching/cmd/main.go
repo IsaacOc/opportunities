@@ -1041,6 +1041,7 @@ func main() {
 	billingEnabled := clients != nil && clients.Payment != nil
 	if billingEnabled {
 		billingGateway = billing.NewPaymentGateway(clients.Payment, billing.GatewayOptions{
+			Partition:             billingPartition(&cfg),
 			PublicSiteURL:         cfg.PublicSiteURL,
 			CheckoutServiceURI:    cfg.CheckoutServiceURI,
 			CheckoutInternalToken: cfg.CheckoutInternalToken,
@@ -1054,6 +1055,7 @@ func main() {
 		// Still allow hosted checkout alone when only CHECKOUT_SERVICE_URI is set.
 		if strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
 			billingGateway = billing.NewPaymentGateway(nil, billing.GatewayOptions{
+				Partition:             billingPartition(&cfg),
 				PublicSiteURL:         cfg.PublicSiteURL,
 				CheckoutServiceURI:    cfg.CheckoutServiceURI,
 				CheckoutInternalToken: cfg.CheckoutInternalToken,
