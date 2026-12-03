@@ -1,7 +1,7 @@
 ---
 title: "Refund Policy"
 seoTitle: "Refund policy · {brand}"
-description: "{brand}'s 14-day money-back guarantee on passes, CV reports and job posts: how to get a full refund, and how card and mobile money refunds are paid."
+description: "{brand}'s 14-day money-back guarantee on plans, CV reports and job posts: how to get a full refund, and how card and mobile money refunds are paid."
 ---
 
 _Last updated: 3 December 2026._
@@ -17,12 +17,12 @@ Stawi Labs Limited ("Stawi", "we", "us"). It forms part of our
   14 days of a payment, we refund that payment in full. You do not have
   to give a reason.
 - **Every payment is covered.** This applies to your first purchase and
-  to each further purchase: every one-month Starter pass you buy,
-  including a next month bought to follow on from the last, the
-  one-time CV ATS report, and every job post payment (a single post,
-  a pack of posts, or days added to a post).
-- **When we refund a pass,** the pass ends and your account goes back to
-  the free plan. Your CV and profile stay.
+  to each further payment: every monthly Starter payment, including
+  each renewal, the one-time CV ATS report, and every job post payment
+  (a single post, a pack of posts, or days added to a post).
+- **When we refund a Starter payment,** the paid month ends, the
+  subscription stops renewing and your account goes back to the free
+  plan. Your CV and profile stay.
 - **When we refund a job post payment,** a post it put up comes off the
   board; days it added to a post are taken off again (the post stays up
   until its earlier end, or comes down if that has passed); and any posts
@@ -38,18 +38,17 @@ Stawi Labs Limited ("Stawi", "we", "us"). It forms part of our
 
 - Once 14 days have passed since a payment, that payment is not
   refunded, in full or pro rata.
-- Job posts never renew on their own either: a post comes down at the
+- Starter renews every month until you cancel. You can cancel any time
+  from your dashboard (Settings, Subscription, "Cancel renewal"). You
+  keep access until the end of the month you paid for, and you are not
+  charged again after cancelling.
+- Job posts never renew on their own: a post comes down at the
   end of the days you paid for (we remind you shortly before, in case
   you want to add days).
-- A Starter pass never renews on its own, so there is nothing to cancel:
-  you keep access until the end of the month you paid for, and you are
-  not charged again unless you buy another month. You can turn off the
-  reminders from your dashboard (Settings, Subscription, "Stop
-  reminders").
 - **A fault on our side.** If a fault in our systems stopped the paid
   service from working (for example, your matches or alerts were
   unavailable for a sustained period), we refund the affected part of
-  your pass or extend it by the same period, at your choice, whenever it
+  your paid month or extend it by the same period, at your choice, whenever it
   happened.
 - **Consumer law.** Where the consumer protection law of your country
   gives you more than this policy, for example a longer cancellation

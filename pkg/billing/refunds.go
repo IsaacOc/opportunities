@@ -50,9 +50,10 @@ func (g *paymentGateway) CheckoutRefund(ctx context.Context, promptID string) (R
 	return r.GetSessionRefund(ctx, promptID)
 }
 
-// GetSessionRefund reads the refund on the session of a product order_ref
-// (chk_*): the checkout service answers refund_state partial|full (empty:
-// nothing refunded), refunded_amount and refund_currency.
+// GetSessionRefund reads the refund on a session, by product order_ref
+// (chk_*) or by session ref (a billing subscription checkout's prompt id):
+// the checkout service answers refund_state partial|full (empty: nothing
+// refunded), refunded_amount and refund_currency.
 func (c *HTTPCheckoutClient) GetSessionRefund(ctx context.Context, orderRef string) (RefundStatus, error) {
 	if c == nil || c.BaseURL == "" {
 		return RefundStatus{}, fmt.Errorf("checkout client not configured")
@@ -68,7 +69,10 @@ func (c *HTTPCheckoutClient) GetSessionRefund(ctx context.Context, orderRef stri
 		RefundCurrency string `json:"refund_currency"`
 		Error          string `json:"error"`
 	}
-	path := "/internal/v1/sessions?order_ref=" + url.QueryEscape(id) + "&include=refunds"
+	path := "/internal/v1/sessions/" + url.PathEscape(id) + "?include=refunds"
+	if strings.HasPrefix(id, "chk_") {
+		path = "/internal/v1/sessions?order_ref=" + url.QueryEscape(id) + "&include=refunds"
+	}
 	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp); err != nil {
 		return RefundStatus{}, err
 	}
@@ -97,17 +101,13 @@ func (s *Store) ListRefundSweep(ctx context.Context, since time.Time, limit int)
 		limit = 200
 	}
 	const q = `
-(SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
-       amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-       activated_at, paid_at, refund_applied_at, 0 AS pass, extract(epoch FROM updated_at)::float8 AS k
+(SELECT ` + checkoutColumns + `, 0 AS pass, extract(epoch FROM updated_at)::float8 AS k
 FROM candidate_checkouts
 WHERE status = 'refunded' AND refund_applied_at IS NULL
 ORDER BY updated_at
 LIMIT $3)
 UNION ALL
-(SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
-       amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-       activated_at, paid_at, refund_applied_at, 1 AS pass, -extract(epoch FROM paid_at)::float8 AS k
+(SELECT ` + checkoutColumns + `, 1 AS pass, -extract(epoch FROM paid_at)::float8 AS k
 FROM candidate_checkouts
 WHERE status = 'paid' AND paid_at >= $1
 ORDER BY paid_at DESC
@@ -130,7 +130,8 @@ LIMIT $2
 		if err := rows.Scan(
 			&c.PromptID, &c.CandidateID, &c.PlanID, &c.Route, &status, &c.SubscriptionID,
 			&c.AmountCents, &c.Currency, &c.Country, &c.RedirectURL, &c.Error, &c.CreatedAt, &c.UpdatedAt,
-			&c.ActivatedAt, &c.PaidAt, &c.RefundAppliedAt, &pass, &k,
+			&c.ActivatedAt, &c.PaidAt, &c.Kind, &c.BillingSubscriptionID, &c.BillingInvoiceID,
+			&c.RefundState, &c.RefundAppliedAt, &pass, &k,
 		); err != nil {
 			return nil, fmt.Errorf("billing: scan refund sweep row: %w", err)
 		}

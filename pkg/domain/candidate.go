@@ -103,16 +103,35 @@ type CandidateProfile struct {
 	NeedsSponsorship   *bool  `gorm:"type:bool" json:"needs_sponsorship"`
 	WantsATSReport     bool   `gorm:"not null;default:false" json:"wants_ats_report"`
 
-	// Subscription billing (links to service-payment / product ledger)
-	SubscriptionID string `gorm:"type:varchar(255)" json:"subscription_id"`
-	PlanID         string `gorm:"type:varchar(100)" json:"plan_id"`
-	// CurrentPeriodEnd is when the paid pass ends. Passes are one-month,
-	// one-off purchases: nothing renews automatically, a new checkout
-	// extends this from max(now, CurrentPeriodEnd).
+	// Subscription billing (links to service-payment / product ledger).
+	// SubscriptionID is the grant key of a one-month pass (its checkout's
+	// prompt id). BillingSubscriptionID is the service-billing subscription
+	// of a monthly plan; billing is the source of truth for it and this row
+	// mirrors its state (tier, period end, cancel at period end).
+	SubscriptionID        string `gorm:"type:varchar(255)" json:"subscription_id"`
+	BillingSubscriptionID string `gorm:"type:varchar(64);not null;default:'';index:candidate_profiles_billing_sub_idx,where:billing_subscription_id <> ''" json:"billing_subscription_id,omitempty"`
+	// BillingSyncedAt is when the reconciler last read the billing
+	// subscription (rotates the GetSubscription sweep).
+	BillingSyncedAt *time.Time `json:"-"`
+	PlanID          string     `gorm:"type:varchar(100)" json:"plan_id"`
+	// CurrentPeriodEnd is when the paid period ends: the end of a one-month
+	// pass (a new pass checkout extends it from max(now, CurrentPeriodEnd)),
+	// or the billing subscription's current period end (renews monthly).
 	CurrentPeriodEnd *time.Time `json:"current_period_end,omitempty"`
-	// CancelAtPeriodEnd means the user opted out of renewal reminders; the
-	// pass stays active until CurrentPeriodEnd.
+	// CancelAtPeriodEnd means the subscription will not renew (cancelled
+	// in billing) or, for a pass, the holder opted out of reminders; access
+	// stays until CurrentPeriodEnd either way.
 	CancelAtPeriodEnd bool `gorm:"not null;default:false" json:"cancel_at_period_end"`
+	// BillingCarrySeconds is unused pass time carried onto the billing
+	// subscription: a pass holder who subscribes keeps the rest of the
+	// pass, so the subscription's access ends this long after billing's
+	// period end on every period (set when the subscription replaces the
+	// pass, reset when a pass or another subscription takes over).
+	BillingCarrySeconds int64 `gorm:"not null;default:0" json:"-"`
+	// BillingPeriodEnd is the billing subscription's own current period
+	// end: when billing charges the next renewal. It differs from
+	// CurrentPeriodEnd (access until) by the carried pass days.
+	BillingPeriodEnd *time.Time `gorm:"type:timestamptz" json:"-"`
 	// PassReminderFor is the CurrentPeriodEnd the "pass ends soon" email
 	// was sent for, and PassExpiredNoticeFor the one the "pass ended"
 	// email was sent for: one of each per pass period.
@@ -198,6 +217,12 @@ type CandidateProfile struct {
 }
 
 func (CandidateProfile) TableName() string { return "candidate_profiles" }
+
+// HasBillingSubscription reports whether the candidate's plan is a
+// service-billing monthly subscription (not a one-month pass).
+func (c *CandidateProfile) HasBillingSubscription() bool {
+	return c != nil && c.BillingSubscriptionID != ""
+}
 
 // PassNotice is one "pass ends soon" or "pass ended" email that is due for
 // a candidate's pass period.

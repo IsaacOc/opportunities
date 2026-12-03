@@ -365,6 +365,9 @@ func (r *CandidateRepository) resolveKey(ctx context.Context, key string) (*doma
 // max(now, current pass end), so buying again before the pass ends adds a
 // month instead of discarding the remaining days.
 //
+// A billing subscription id the row is no longer entitled on is cleared
+// in the same update, so the pass is not tied to an ended subscription.
+//
 // Idempotent per subscription id (one per checkout): it only writes when
 // the row is not already paid on subID, so a webhook, the status poll and
 // the reconciler can all fire for one payment without granting twice.
@@ -389,6 +392,18 @@ func (r *CandidateRepository) ActivateSubscription(ctx context.Context, candidat
 		"cancel_at_period_end": false,
 		// Auto-apply remains off until a real automation product ships (all plans).
 		"auto_apply": false,
+		// A billing subscription the row is no longer entitled on (cancelled,
+		// expired, refunded, demoted after its grace) is let go: left in
+		// place its id would let that subscription's late events end or
+		// re-flag this pass, hold back the pass reminders and send a cancel
+		// of the pass to billing. An entitled one stays (checkout refuses a
+		// pass to a subscriber, so this is only a race).
+		"billing_subscription_id": gorm.Expr("CASE WHEN subscription IN ? THEN billing_subscription_id ELSE '' END",
+			billing.EntitledTiers()),
+		"billing_carry_seconds": gorm.Expr("CASE WHEN subscription IN ? THEN billing_carry_seconds ELSE 0 END",
+			billing.EntitledTiers()),
+		"billing_period_end": gorm.Expr("CASE WHEN subscription IN ? THEN billing_period_end ELSE NULL END",
+			billing.EntitledTiers()),
 	}
 	if planID != "" {
 		updates["plan_id"] = planID
@@ -531,6 +546,14 @@ func (r *CandidateRepository) FinalizeExpiredPaidAccess(ctx context.Context, lim
 	return r.endExpiredPasses(ctx, false, domain.SubscriptionFree, limit)
 }
 
+// BillingRenewalGrace is how long a billing subscription that is not
+// cancelled keeps access past its period end without a renewal: billing
+// owns the renewal (invoice, reminder with pay link, dunning) and the
+// lifecycle events or the reconciler's GetSubscription read extend the
+// period once it is paid. Past the grace the row falls back to free like
+// an ended pass; a later payment brings it back.
+const BillingRenewalGrace = 7 * 24 * time.Hour
+
 // endExpiredPasses moves entitled rows with the given opt-out flag whose
 // pass ended to tier, and resets their match caps to the free ones.
 func (r *CandidateRepository) endExpiredPasses(ctx context.Context, optedOut bool, tier domain.SubscriptionTier, limit int) (int64, error) {
@@ -545,11 +568,13 @@ UPDATE candidate_profiles
           AND subscription IN ?
           AND cancel_at_period_end = ?
           AND current_period_end IS NOT NULL
-          AND current_period_end < now()
+          AND current_period_end < now() - CASE
+                WHEN billing_subscription_id <> '' AND NOT cancel_at_period_end
+                THEN make_interval(secs => ?) ELSE interval '0' END
         ORDER BY current_period_end, id
         LIMIT ?
         FOR UPDATE SKIP LOCKED)
-RETURNING id, profile_id`, tier, billing.EntitledTiers(), optedOut, limit).Scan(&ended).Error; err != nil {
+RETURNING id, profile_id`, tier, billing.EntitledTiers(), optedOut, BillingRenewalGrace.Seconds(), limit).Scan(&ended).Error; err != nil {
 			return fmt.Errorf("repository: end expired passes: %w", err)
 		}
 		if len(ended) == 0 {
@@ -568,7 +593,9 @@ RETURNING id, profile_id`, tier, billing.EntitledTiers(), optedOut, limit).Scan(
 	return int64(len(ended)), nil
 }
 
-// ClaimPassReminders claims up to limit "your pass ends soon" notices:
+// ClaimPassReminders claims up to limit "your pass ends soon" notices
+// (one-month passes only: a billing subscription renews, and billing's
+// renewal reminder carries the pay link):
 // entitled passes ending in [now, now+lead) whose holder did not opt out
 // and that have no reminder for this pass period yet. Each claimed row is
 // stamped with its period end in the same statement, so concurrent or
@@ -587,6 +614,7 @@ UPDATE candidate_profiles
         WHERE deleted_at IS NULL
           AND subscription IN ?
           AND cancel_at_period_end = false
+          AND billing_subscription_id = ''
           AND current_period_end >= ?
           AND current_period_end < ?
           AND pass_reminder_for IS DISTINCT FROM current_period_end
@@ -629,6 +657,7 @@ UPDATE candidate_profiles
         WHERE deleted_at IS NULL
           AND subscription <> ?
           AND cancel_at_period_end = false
+          AND billing_subscription_id = ''
           AND current_period_end < ?
           AND current_period_end >= ?
           AND pass_expired_notice_for IS DISTINCT FROM current_period_end

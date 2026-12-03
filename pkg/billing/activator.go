@@ -35,6 +35,7 @@ type CheckoutStore interface {
 	TouchChecked(ctx context.Context, promptID string) error
 	CountStuckActivations(ctx context.Context) (int64, error)
 	CountSupersededSince(ctx context.Context, t time.Time) (int64, error)
+	CountDuplicateSubscriptionsUnrefunded(ctx context.Context) (int64, error)
 }
 
 // OneTimeFulfiller runs post-payment work for non-subscription products
@@ -63,6 +64,20 @@ type Activator struct {
 	store   CheckoutStore
 	subs    SubscriptionActivator
 	oneTime OneTimeFulfiller
+
+	// Billing subscription checkouts (KindSubscription): confirm the
+	// payment with billing, read the period it bought, mirror it.
+	collection CollectionClient
+	billingSub SubscriptionReader
+	mirror     SubscriptionMirror
+}
+
+// WithSubscriptions enables activation of billing subscription checkouts.
+func (a *Activator) WithSubscriptions(collection CollectionClient, reader SubscriptionReader, mirror SubscriptionMirror) *Activator {
+	if a != nil {
+		a.collection, a.billingSub, a.mirror = collection, reader, mirror
+	}
+	return a
 }
 
 // NewActivator builds an Activator.
@@ -161,6 +176,10 @@ const activationTimeout = 2 * time.Minute
 func (a *Activator) grant(ctx context.Context, row Checkout, retry bool) (string, error) {
 	log := util.Log(ctx).WithField("prompt_id", row.PromptID).WithField("candidate_id", row.CandidateID)
 
+	if row.IsSubscription() {
+		return a.grantSubscription(ctx, row)
+	}
+
 	// One-time products (ATS report) never flip subscription.
 	if IsOneTimeProduct(PlanID(row.PlanID)) {
 		log.WithField("product_id", row.PlanID).Info("billing: one-time product paid")
@@ -221,5 +240,71 @@ func (a *Activator) grant(ctx context.Context, row Checkout, retry bool) (string
 		WithField("changed", subChanged).
 		WithField("retry", retry).
 		Info("billing: subscription activated")
+	return OutcomeApplied, nil
+}
+
+// ErrPaymentNotSettled means billing has not settled the checkout's
+// invoice yet; activation is retried with backoff.
+var ErrPaymentNotSettled = errors.New("billing: subscription payment not settled yet")
+
+// grantSubscription confirms a completed subscription checkout with
+// billing (ConfirmPayment settles the signup invoice and activates the
+// subscription) and mirrors the paid period onto the candidate. Billing is
+// the source of truth: the period end is billing's currentPeriodEnd.
+// Idempotent: ConfirmPayment and the mirror are both safe to repeat.
+func (a *Activator) grantSubscription(ctx context.Context, row Checkout) (string, error) {
+	if a.collection == nil || a.mirror == nil {
+		return "", fmt.Errorf("%w: billing subscriptions not wired", ErrGatewayUnavailable)
+	}
+	log := util.Log(ctx).WithField("prompt_id", row.PromptID).WithField("candidate_id", row.CandidateID)
+	res, err := a.collection.ConfirmPayment(ctx, row.PromptID)
+	if err != nil {
+		return "", err
+	}
+	if !res.Paid {
+		return "", fmt.Errorf("%w (invoice %s %s)", ErrPaymentNotSettled, res.InvoiceID, res.InvoiceState)
+	}
+	subID := firstNonEmpty(res.SubscriptionID, row.BillingSubscriptionID)
+	if subID == "" {
+		return "", errors.New("billing: confirmed subscription payment names no subscription")
+	}
+	ch := SubscriptionChange{
+		Kind:           ChangePaid,
+		CandidateKey:   row.CandidateID,
+		SubscriptionID: subID,
+		PlanCode:       row.PlanID,
+	}
+	if a.billingSub != nil {
+		sub, getErr := a.billingSub.GetSubscription(ctx, subID)
+		if getErr != nil {
+			log.WithError(getErr).Warn("billing: read subscription after confirm failed; using one month from now")
+		} else {
+			ch.PeriodEnd, ch.CancelAtPeriodEnd = sub.CurrentPeriodEnd, sub.CancelAtPeriodEnd
+		}
+	}
+	if ch.PeriodEnd.IsZero() {
+		// Billing pins the first period at confirm time to now + 1 month.
+		ch.PeriodEnd = time.Now().UTC().AddDate(0, 1, 0)
+	}
+	if !ch.PeriodEnd.After(time.Now()) {
+		// A renewal settled but billing advances the period on its next
+		// renewal sweep; retry (the billed event also brings it).
+		return "", fmt.Errorf("%w: period not advanced yet (ends %s)", ErrPaymentNotSettled, ch.PeriodEnd.Format(time.RFC3339))
+	}
+	applied, err := a.mirror.ApplySubscriptionChange(ctx, ch)
+	if errors.Is(err, ErrDuplicateSubscription) {
+		// The candidate already holds another paid subscription (two
+		// pending checkouts both paid): this one is not granted, it is
+		// cancelled in billing and its checkout is flagged for a refund.
+		if cErr := CancelDuplicateSubscription(ctx, a.collection, row.CandidateID, subID); cErr != nil {
+			return "", cErr
+		}
+		return OutcomeDuplicateSubscription, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("billing: mirror subscription %s: %w", subID, err)
+	}
+	log.WithField("subscription_id", subID).WithField("applied", applied).
+		WithField("period_end", ch.PeriodEnd).Info("billing: subscription payment confirmed")
 	return OutcomeApplied, nil
 }
