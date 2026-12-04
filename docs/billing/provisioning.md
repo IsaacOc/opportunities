@@ -59,7 +59,9 @@ Prices follow the payer's country, read from the edge's `CF-IPCountry`
 header (Cloudflare sets it and overwrites any client value; the API is
 reachable only through the Cloudflare tunnel, deploy repo docs/edge.md). The
 table is `ui/data/plans.json` → `localPrices`: per country its currency, the
-hosted checkout methods a local payment offers, whether card in USD is
+hosted checkout methods a local payment asks for (`liveMethods` among them
+are offered only where the provider's live capability says; see below),
+whether card in USD is
 offered beside it (`usdCard`: KE, GH, UG, where Fincra takes no local-currency
 card) and whole-unit prices per product. Any other country pays the USD price
 by card. Ledger rows (`candidate_checkouts.amount_cents`, `currency`) record
@@ -68,8 +70,14 @@ invoices are service-billing's; the product sends none of its own.
 
 Checkout sessions are opened in the Stawi CV partition (`tenant_id` /
 `partition_id` on `POST /internal/v1/sessions`). The deployment's checkout
-must route `mobile_money` to Fincra for KES, GHS and UGX (a `CHECKOUT_METHODS`
-entry), and `card` for USD, NGN and ZAR.
+must offer `mobile_money` for KES, GHS and UGX (pawaPay where its live
+capability says, Fincra's mobile money as the fallback; a `CHECKOUT_METHODS`
+entry each), and `card` for USD, NGN and ZAR. NGN sessions also ask for
+`mobile_money`, which is live-only there (`liveMethods`): checkout offers it
+only once pawaPay's capability lists Nigeria for our account (channels enabled
+and allowed), and the pages never name it; until then Nigerians see card.
+Fincra's mobile money (`mobile_money_fincra`, KES/GHS/UGX) is a separate key
+that NGN sessions never ask for, so NGN mobile money is pawaPay only.
 
 ## Monthly seeker subscriptions (service-billing)
 
@@ -96,7 +104,8 @@ checkout    POST /billing/checkout → CollectionService.StartSubscription on th
             subscription renews in that currency
             (profile_id = JWT sub, external_entity_id = candidate id,
             external_entity_type stawi_cv_seeker, methods = the currency's
-            (KES/GHS/UGX mobile_money; NGN/ZAR/USD card),
+            (KES/GHS/UGX mobile_money; NGN mobile_money (live-only),
+            card; ZAR/USD card),
             return_url /dashboard/?billing=success) → redirect to page_url;
             candidate_checkouts row keyed by billing's session_ref (kind=subscription)
 confirm     status poll / reconciler: session completed → ConfirmPayment(session_ref)
