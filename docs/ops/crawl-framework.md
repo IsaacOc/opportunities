@@ -26,7 +26,25 @@ The crawler takes no shortcuts round a site's signals:
 - **Identity.** Every request sends only the crawler's own User-Agent
   (`USER_AGENT`, `opportunities-bot/2.0 (+https://stawicv.com)`). There is
   no browser emulation, no headless browser and no unblocker or proxy
-  fallback. A site that blocks the honest bot is not crawled.
+  fallback. A site that blocks the honest bot is not crawled. One
+  host-scoped exception: an authorised USAJOBS Search API request (below)
+  sends the contact email registered with our USAJOBS key, because USAJOBS
+  requires it ("The user-agent parameter tells USAJOBS who is originating
+  the request. This value should be the email address used when requesting
+  the API Key", developer.usajobs.gov/guides/authentication). It is still
+  an honest identity (ours, registered with OPM), only on
+  `https://data.usajobs.gov/api/search` with the configured key; every other
+  request, other data.usajobs.gov paths included, sends the bot User-Agent.
+- **API credentials.** A recipe never holds a secret. A header value
+  `{{secret:<name>}}` names a credential the crawler holds in its own
+  configuration (env, from the cluster secret); the HTTP client fills it in
+  only for the HTTPS host that credential is bound to in code
+  (`pkg/connectors/httpx/credentials.go`; today only `usajobs_api_key` →
+  `data.usajobs.gov`, from `USAJOBS_API_KEY` with `USAJOBS_CONTACT_EMAIL`).
+  A reference on any other URL, or to an unknown name, is refused; a
+  credential that is not configured sends nothing at all (not even
+  robots.txt) and the source waits in `authorization_pending`.
+  `Recipe.Validate` refuses a malformed or unknown reference.
 - **robots.txt.** Every crawler, frontier-worker and admin fetch checks the
   host's robots.txt first (`pkg/robots`: RFC 9309 groups, `*` and `$`,
   path plus query), cached per host for 24h (`CRAWL_RESPECT_ROBOTS`,
@@ -87,14 +105,28 @@ The crawler takes no shortcuts round a site's signals:
   backing off). Sitemap and recipe crawls treat a robots.txt or
   sitemap 429 the same way (never a failed leaf). The frontier worker
   defers such a URL for 15 minutes.
-- **robots.txt exemptions.** One, by the owner's explicit decision ("Allow
-  ReliefWeb's API by exception", 2026-11-30, confirmed 2026-12-01):
+- **robots.txt exemptions.** Two. The first, by the owner's explicit
+  decision ("Allow ReliefWeb's API by exception", 2026-11-30, confirmed
+  2026-12-01):
   ReliefWeb's official jobs API, its documented interface for programmatic
   access with an appname ReliefWeb registered for us. It is limited to
   `https://api.reliefweb.int/v2/jobs` with `appname=stawicv`
   (`pkg/connectors/httpx/robots_exempt.go`); the honest User-Agent and
   pacing still apply, and ReliefWeb's HTML site, other API paths and every
-  other host stay under robots.txt.
+  other host stay under robots.txt. The second is the USAJOBS Search API
+  (`https://data.usajobs.gov/api/search`), whose host answers
+  `User-agent: * / Disallow: /` while OPM documents the key-gated API as
+  its interface for "Commercial Job Boards, Mobile Applications and Social
+  Media sites" and licenses the data for redistribution (API terms §2,
+  "Public Data may be copied, stored, reformatted, adapted, analyzed,
+  published, redistributed, and used for lawful commercial or noncommercial
+  purposes"). It applies only to a request carrying the configured USAJOBS
+  key (`Client.usajobsAuthorized`): with no key nothing is sent; other
+  data.usajobs.gov paths, the Search API without the key and every other
+  host stay under robots.txt. It is pending the owner's decision ("Allow
+  USAJOBS' API by exception"): the USAJOBS seeds insert paused, and
+  setting the key and resuming a seed is that decision. A redirect out of
+  either exempt URL is refused (the USAJOBS key never leaves its host).
 - **Redistribution.** Listings of sources whose terms forbid passing them
   on through feeds or JobPosting structured data (Himalayas) are shown and
   link back, but stay out of the public sitemaps (`functions/_lib/sitemap.ts`
@@ -321,6 +353,46 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
 `Sec-*` headers: the client drops them and `Recipe.Validate` rejects them.
 
 ### Board-specific notes
+
+- **Government, security and international organisations** (owner
+  request, 2026-12-04: "security/military/police/fbi/CIA/Mossad
+  opportunities around the world"; seeds in
+  `seeds/sectors/government-security.json`). Worldwide rule for sector
+  work: boards open to international applicants are crawled with no
+  Africa filter while modest (under ~3,000 postings); very large or
+  national-only boards are Africa-filtered. USAJOBS is national-only (US
+  citizens) but scoped by job series to a few thousand postings, and its
+  overseas posts (embassies, bases) are anchored in their own country, so
+  matching shows them only where a seeker can take them.
+  - **USAJOBS** (`usajobs-search`, api, `Page`/`ResultsPerPage=500`,
+    `max_pages` 20 = the API's 10,000-row cap, 2s pacing): three paused
+    seeds by `JobCategoryCode` (security, law enforcement and intelligence
+    0025 0080 0081 0083 0085 0086 0132 1801 1802 1811 1895; aviation 1825
+    2152 2181 8852; education 1701 1710, which includes DoD schools
+    overseas). Health series (0602 0610 0620 0640) are not seeded: several
+    thousand mostly VA postings, national-only. Codes are written `%3B` in
+    the base URL (Go drops a query pair with a bare `;`). A pass ending
+    on an empty page is `ambiguous_end` (never reconciled); listings
+    expire by `ApplicationCloseDate`. Needs `USAJOBS_API_KEY` and
+    `USAJOBS_CONTACT_EMAIL` (see Politeness above).
+  - **African Union** (`jobs.au.int`, SAP SuccessFactors,
+    `african-union-careers`): sitemap + microdata; employer is the AU,
+    duty station from the "Location:" line, else the URL slug. No closing
+    date on the page; the sitemap lists every posting, so passes
+    reconcile.
+  - **Not crawled.** UN Careers / Inspira and every un.org host (terms:
+    personal, non-commercial use only; `crawlpolicy` domains `un.org` and `un.int`, with their subdomains);
+    unjobs.org (robots `Disallow: /`); Civil Service Jobs UK (captcha);
+    MI5, SIS, Met Police, gov.il (Cloudflare); Mossad (Radware); GCHQ's
+    ApplicationTrack (unreachable); CIA (no public job data, own
+    system); FBI (fbijobs.gov lists 33 postings, but each detail is on a
+    PeopleSoft Candidate Gateway that loops on redirects, and the list
+    carries no description). EPSO and NATO are allowed (RSS/HTML, PDF
+    notices) but their pages carry metadata only, the body being a PDF
+    notice: follow-ups. East African uniformed services (KDF, NPS, NYS)
+    publish two- and three-column poster PDFs that the `pdf_adverts`
+    row layout interleaves; Kenya Prisons and Rwanda MoD post scans (no
+    OCR); see the PR for each verdict.
 
 - **Corporate Staffing (KE)** and **Jobweb Kenya** are read from the
   newest pages of their own listing, as window feeds (`list.window`),
