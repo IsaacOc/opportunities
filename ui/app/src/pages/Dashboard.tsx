@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { PostJobLink } from '@/components/dashboard/PostJobLink';
 import { useAuth } from '@/providers/AuthProvider';
 import { useSubscription } from '@/hooks/useSubscription';
 import { normalizePlan } from '@/utils/plans';
@@ -10,6 +11,10 @@ import { SavedJobsPanel } from '@/components/dashboard/SavedJobsPanel';
 import { ApplicationsPanel } from '@/components/dashboard/ApplicationsPanel';
 import { CompletePaymentPanel } from '@/components/dashboard/CompletePaymentPanel';
 import { PendingCheckoutPoller } from '@/components/dashboard/PendingCheckoutPoller';
+import {
+  CardAlternativeLauncher,
+  isCardAlternativeReturn,
+} from '@/components/dashboard/CardAlternativeLauncher';
 import { MatchesPanel } from '@/components/dashboard/MatchesPanel';
 import { CVPanel } from '@/components/dashboard/CVPanel';
 import {
@@ -38,6 +43,7 @@ import { WhatsAppCard } from '@/components/whatsapp/WhatsAppJoin';
 import { UserStageBanner } from '@/components/UserStageBanner';
 import { BRAND } from '@design/brand';
 import { onboardingComplete } from '@/utils/onboardingGate';
+import { isPaidSubscriptionStatus, isPausedSubscriptionStatus } from '@/utils/userStage';
 
 /**
  * Map legacy hashes and query to canonical section + optional settings tab.
@@ -82,12 +88,20 @@ export default function Dashboard() {
   const wide = useMediaQuery('(min-width: 1024px)');
 
   const subQ = useSubscription();
-  // Renew links from pass emails (?renew=<plan>) and the "Buy next month" button.
+  // Renew links from reminder emails (?renew=<plan>) and the "Buy next month" button
+  // (legacy passes only; a monthly subscriber is never sent to a second checkout).
   const renewal = useRenewLink(subQ.data);
   // Subscription first: never paint product UI or load profile until allowed.
   // Onboarding minimum (server verdict) gates everything but Settings and
   // the subscription tab, which an incomplete seeker may still open.
-  const subscriptionGate = useSubscriptionGate({ onboardingExempt: activeSection === 'settings' });
+  // "Pay by card" handed back from the hosted checkout: read once (the
+  // launcher strips the query). Any seeker may switch a pending payment to
+  // card, whatever their onboarding or plan: no gate redirect, no product UI.
+  const [cardSwitch] = useState(() => isCardAlternativeReturn());
+  const subscriptionGate = useSubscriptionGate({
+    onboardingExempt: activeSection === 'settings',
+    suppressRedirect: cardSwitch,
+  });
   const profileGate = useMatchingProfileGate({ enabled: subscriptionGate.allowed });
   // Full journey stage (subscription + readiness) for banners / data attributes.
   const userCtx = useUserContext({ loadProfile: subscriptionGate.allowed });
@@ -148,6 +162,18 @@ export default function Dashboard() {
 
   if (!ready) return <Skeleton />;
   if (!hasSession) return <SignedOut onSignIn={login} />;
+  if (cardSwitch) {
+    return (
+      <main className="mx-auto max-w-xl px-4 py-10" data-testid="card-switch">
+        <CardAlternativeLauncher />
+        <p className="mt-4 text-sm">
+          <a href="/dashboard/" className="link">
+            Back to your dashboard
+          </a>
+        </p>
+      </main>
+    );
+  }
 
   // Product UI only after billing entitlement is active (GET /me/subscription).
   if (!subscriptionGate.allowed) {
@@ -174,17 +200,25 @@ export default function Dashboard() {
 
   const sub = subQ.data;
   const plan = normalizePlan(sub?.plan ?? null);
-  // Gate already required entitled status (active | past_due).
-  const isActive = sub?.status === 'active' || sub?.status === 'past_due';
+  const isActive = isPaidSubscriptionStatus(sub?.status);
+  // A paused monthly plan keeps its billing panel (with "Renew"); its
+  // shortlist is the free one until it is renewed.
+  const isPausedPlan = isPausedSubscriptionStatus(sub?.status) && sub?.kind === 'subscription';
   const subscription = sub?.status ?? 'none';
   const subscriptionPanel =
-    isActive && plan ? (
+    (isActive || isPausedPlan) && plan ? (
       <BillingPanel
         plan={plan}
         accessUntil={sub?.access_until}
         cancelAtPeriodEnd={sub?.cancel_at_period_end}
+        kind={sub?.kind}
+        renews={sub?.renews}
+        nextChargeAt={sub?.next_charge_at}
+        pausedSince={sub?.paused_since}
+        status={sub?.status}
         renewState={renewal.state}
         onRenew={(p) => void renewal.renew(p)}
+        onRestored={() => void subQ.refetch()}
         onOpenPlanChange={() => setShowPlanChange(true)}
         onOpenCancel={() => setShowCancel(true)}
         t={t}
@@ -242,7 +276,7 @@ export default function Dashboard() {
           </p>
         )}
         <PendingCheckoutPoller />
-        {/* Renew link for someone without an active pass: the billing panel
+        {/* Renew link for someone without an active plan: the billing panel
             is not shown to them, so say what is happening here. */}
         {!isActive && renewal.state.kind === 'starting' && (
           <p className="callout mt-4" role="status" data-testid="renew-status">
@@ -269,6 +303,7 @@ export default function Dashboard() {
             className="min-w-0 lg:sticky lg:top-28 lg:self-start"
           >
             {nav}
+            <PostJobLink />
           </nav>
           <section
             id={PANEL_ID}
@@ -342,6 +377,7 @@ export default function Dashboard() {
             t={t}
             onSuccess={handleCancelSuccess}
             accessUntil={sub?.access_until}
+            kind={sub?.kind}
           />
         )}
       </div>

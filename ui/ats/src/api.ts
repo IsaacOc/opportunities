@@ -19,7 +19,9 @@ import {
   toJob,
   toSlot,
   toTalentHit,
+  toPortfolio,
   type WireApplication,
+  type WirePortfolio,
   type WireAvailability,
   type WireDashboard,
   type WireInterview,
@@ -58,6 +60,13 @@ export type Application = {
   consent_at?: string;
 };
 
+/** What an applicant shows of their work (photos are signed URLs, 15-minute TTL). */
+export type ApplicantPortfolio = {
+  photos: { id: string; caption: string; url: string; thumb_url: string; width: number; height: number }[];
+  work: { title: string; where: string; when: string; description: string }[];
+  links: { url: string; label: string }[];
+};
+
 export type TalentHit = {
   profile_id: string;
   candidate_id?: string;
@@ -82,8 +91,23 @@ export type Slot = { start: string; end: string };
 
 export type Role = "owner" | "recruiter" | "interviewer";
 
-/** A company workspace and the signed-in person's role in it. */
-export type Workspace = { id: string; name: string; role: Role; created_at?: string };
+/**
+ * company: a Hire workspace. personal: the one made for someone's free job
+ * posts (households, small businesses); its jobs are managed on the Post a
+ * job page, not here.
+ */
+export type WorkspaceKind = "company" | "personal";
+
+/** A workspace and the signed-in person's role in it. */
+export type Workspace = { id: string; name: string; role: Role; kind: WorkspaceKind; created_at?: string };
+
+/** Where a personal workspace's posts are created, edited and closed. */
+export const MANAGE_POSTS_URL = "/post-job/#mine";
+
+export const isPersonal = (w: Pick<Workspace, "kind"> | null | undefined): boolean => w?.kind === "personal";
+
+/** The name shown for a workspace ("My job posts" for a personal one). */
+export const workspaceLabel = (w: Pick<Workspace, "kind" | "name">): string => (isPersonal(w) ? "My job posts" : w.name);
 
 export type Member = { profile_id: string; role: Role; created_at?: string };
 
@@ -408,6 +432,16 @@ export const api = {
       { idempotencyKey: newIdempotencyKey("hire") },
     );
     return { application: toApplication(r.application) };
+  },
+  /**
+   * The applicant's "My work": only for applications they made or consented
+   * to (consent_at); NOT_FOUND / FAILED_PRECONDITION / UNAVAILABLE otherwise.
+   */
+  getApplicantPortfolio: async (applicationId: string) => {
+    const r = await rpc<{ application_id: string }, WirePortfolio>("GetApplicantPortfolio", {
+      application_id: applicationId,
+    });
+    return toPortfolio(r);
   },
   screenSummary: async (appId: string) => {
     const r = await rpc<{ application_id: string }, { summary?: string }>("ScreenSummary", {

@@ -1,6 +1,10 @@
 package config
 
-import "github.com/pitabwire/frame/v3/config"
+import (
+	"strings"
+
+	"github.com/pitabwire/frame/v3/config"
+)
 
 // Config drives the employer ATS service (Frame ConfigurationDefault + OIDC).
 type Config struct {
@@ -27,6 +31,17 @@ type Config struct {
 	// templates up there. Required with NOTIFICATION_SERVICE_URI.
 	NotificationSenderTenantID    string `env:"NOTIFICATION_SENDER_TENANT_ID" envDefault:""`
 	NotificationSenderPartitionID string `env:"NOTIFICATION_SENDER_PARTITION_ID" envDefault:""`
+	// BillingTenantID / BillingPartitionID name the Stawi CV partition job
+	// post checkouts are opened in (the same as matching's seeker
+	// payments). Empty falls back to the notification sender partition.
+	BillingTenantID    string `env:"BILLING_TENANT_ID" envDefault:""`
+	BillingPartitionID string `env:"BILLING_PARTITION_ID" envDefault:""`
+	// BillingInvoicesURI is service-billing (BillingService +
+	// CollectionService): set, each paid post is invoiced there and paid on
+	// billing's hosted checkout, and billing sends the receipt. Empty: post
+	// checkouts are opened on the checkout service directly, without an
+	// invoice or receipt.
+	BillingInvoicesURI string `env:"BILLING_INVOICES_URI" envDefault:""`
 	// MessageTemplateInterviewScheduled is the notification template name.
 	MessageTemplateInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
 	// MessageTemplateApplicationUpdated is the application-status template
@@ -34,6 +49,9 @@ type Config struct {
 	MessageTemplateApplicationUpdated string `env:"MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED" envDefault:"template.opportunities.ats.application.updated"`
 	// MessageTemplateInterviewProposed asks the candidate to pick a time.
 	MessageTemplateInterviewProposed string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED" envDefault:"template.opportunities.ats.interview.proposed"`
+	// MessageTemplateApplicantNew tells a free post's poster of an
+	// application (email, SMS or WhatsApp by the poster's contact).
+	MessageTemplateApplicantNew string `env:"MESSAGE_TEMPLATE_ATS_APPLICANT_NEW" envDefault:"template.opportunities.ats.applicant.new"`
 	// MessageTemplateWorkspaceInvite is the workspace invitation template.
 	MessageTemplateWorkspaceInvite string `env:"MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE" envDefault:"template.opportunities.ats.workspace.invite"`
 
@@ -55,6 +73,50 @@ type Config struct {
 	// the workspace registry (workspaces, members, invites) lives in: the
 	// Stawi CV partition. Required with JWT. Profile lookups act in it too.
 	WorkspaceRegistryPartitionID string `env:"HIRE_WORKSPACE_REGISTRY_PARTITION_ID" envDefault:""`
+	// PostsEnabled turns job posting on (posts live in the registry
+	// partition); false makes GetPostingConfig answer enabled=false.
+	// Off by default: turned on in the deploy once the catalog side ships.
+	PostsEnabled bool `env:"POSTS_ENABLED" envDefault:"false"`
+	// PostsPerPosterDaily, PostsOpenMax and PostsGlobalDaily bound new posts:
+	// per poster per day, running per poster, and site-wide per day.
+	PostsPerPosterDaily int64 `env:"POSTS_PER_POSTER_DAILY" envDefault:"3"`
+	PostsOpenMax        int64 `env:"POSTS_OPEN_MAX" envDefault:"10"`
+	PostsGlobalDaily    int64 `env:"POSTS_GLOBAL_DAILY_CAP" envDefault:"500"`
+	// PostsIntakeEnabled turns on job posts sent by WhatsApp or SMS (off by
+	// default: it needs the Stawi CV WhatsApp/SMS number set up in
+	// service-notification with an rx route publishing to
+	// PostsIntakeQueueURL).
+	PostsIntakeEnabled bool `env:"POSTS_INTAKE_ENABLED" envDefault:"false"`
+	// PostsIntakeQueueURL is the rx route's queue the inbound messages
+	// arrive on (binary notificationv1.Notification).
+	PostsIntakeQueueURL string `env:"POSTS_INTAKE_QUEUE_URL" envDefault:""`
+	// PostsIntakePartitionID, when set, is the partition of the Stawi CV
+	// number's rx route: a message service-notification tags with another
+	// partition is dropped (a shared or misrouted queue).
+	PostsIntakePartitionID string `env:"POSTS_INTAKE_PARTITION_ID" envDefault:""`
+	// MessageTemplatePostIntakeLink / _Help are the replies (confirm link;
+	// how to write the message), in English and Swahili.
+	MessageTemplatePostIntakeLink string `env:"MESSAGE_TEMPLATE_POST_INTAKE_LINK" envDefault:"template.opportunities.post.intake.link"`
+	MessageTemplatePostIntakeHelp string `env:"MESSAGE_TEMPLATE_POST_INTAKE_HELP" envDefault:"template.opportunities.post.intake.help"`
+	// CheckoutServiceURI is the hosted checkout's internal session API
+	// (service-payment apps/checkout, the pay.stawi.org page) that paid job
+	// posts are bought through, as the seeker products are (same names as
+	// opportunities-matching's). Empty: only free posts can be posted (paid
+	// ones answer UNAVAILABLE).
+	CheckoutServiceURI string `env:"CHECKOUT_SERVICE_URI" envDefault:""`
+	// CheckoutInternalToken must match the checkout service's
+	// CHECKOUT_INTERNAL_TOKEN.
+	CheckoutInternalToken string `env:"CHECKOUT_INTERNAL_TOKEN" envDefault:""`
+	// CheckoutPublicBaseURL builds the pay page URL when the session
+	// answer has none.
+	CheckoutPublicBaseURL string `env:"CHECKOUT_PUBLIC_BASE_URL" envDefault:"https://pay.stawi.org"`
+	// PostPaymentReconcileSeconds between sweeps that confirm posting
+	// payments the poster did not come back for (default 60).
+	PostPaymentReconcileSeconds int `env:"POST_PAYMENT_RECONCILE_SECONDS" envDefault:"60"`
+	// MessageTemplatePostIntakePay sends a message post's checkout link;
+	// MessageTemplatePostExpiring tells a poster their post ends soon.
+	MessageTemplatePostIntakePay string `env:"MESSAGE_TEMPLATE_POST_INTAKE_PAY" envDefault:"template.opportunities.post.intake.pay"`
+	MessageTemplatePostExpiring  string `env:"MESSAGE_TEMPLATE_POST_EXPIRING" envDefault:"template.opportunities.post.expiring"`
 	// WorkspaceDailyCap caps new workspaces a day across all employers.
 	WorkspaceDailyCap int64 `env:"HIRE_WORKSPACE_DAILY_CAP" envDefault:"200"`
 
@@ -97,4 +159,15 @@ type Config struct {
 	// /calendar). The mesh path does the same automatically while the
 	// platform service catalog has no calendar entry.
 	CalendarDirect bool `env:"CALENDAR_SERVICE_DIRECT" envDefault:"false"`
+}
+
+// BillingPartition is the partition post checkouts are opened in:
+// BILLING_TENANT_ID / BILLING_PARTITION_ID, else the notification sender
+// partition (the Stawi CV product partition), as in matching.
+func (c *Config) BillingPartition() (tenantID, partitionID string) {
+	tenantID, partitionID = strings.TrimSpace(c.BillingTenantID), strings.TrimSpace(c.BillingPartitionID)
+	if tenantID == "" && partitionID == "" {
+		return strings.TrimSpace(c.NotificationSenderTenantID), strings.TrimSpace(c.NotificationSenderPartitionID)
+	}
+	return tenantID, partitionID
 }

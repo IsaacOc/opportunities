@@ -342,13 +342,35 @@ export async function deleteAccount(reason?: string): Promise<{ ok: boolean }> {
   });
 }
 
+export type SubscriptionKind = 'subscription' | 'pass' | '';
+
 export interface MeSubscription {
   plan: string | null;
-  status: 'none' | 'active' | 'past_due' | 'cancelled' | 'trial';
-  /** End of the current one-month pass (passes do not renew automatically). */
+  /**
+   * "paused": a monthly subscription whose month ended without a renewal.
+   * The free tier applies and the plan is kept; renewing (POST
+   * /billing/renew) restores it at once. Older servers sent "past_due" for
+   * it; fetchMeSubscription reads that as "paused".
+   */
+  status: 'none' | 'active' | 'paused' | 'cancelled' | 'trial';
+  /** End of the current paid period (a subscription renews then; a legacy pass ends then). */
   access_until?: string;
-  /** The holder turned off the "buy another month" reminders; access still runs to access_until. */
+  /**
+   * Subscription: renewal was cancelled. Legacy pass: the "buy another month"
+   * reminders are off. Either way access still runs to access_until.
+   */
   cancel_at_period_end?: boolean;
+  /** True when a monthly subscription will renew; false for a legacy pass or a cancelled renewal. */
+  renews?: boolean;
+  /**
+   * When billing charges the next renewal (only while renews). Can be
+   * earlier than access_until: carried pass days extend access past it.
+   */
+  next_charge_at?: string;
+  /** When a paused plan's paid access ended (status "paused" only). */
+  paused_since?: string;
+  /** "subscription": monthly billing subscription. "pass": legacy one-month pass. "" or missing: unknown (treated as a pass). */
+  kind?: SubscriptionKind;
   agent?: { name: string; email: string } | null;
   queued_matches: number;
   delivered_this_week: number;
@@ -379,6 +401,16 @@ export function parseOnboardingStatus(raw: unknown): OnboardingStatus | undefine
 }
 
 /**
+ * Reads the server's status, mapping the legacy "past_due" to "paused".
+ * Anything else passes through (an unknown value is surfaced, not hidden
+ * as "none").
+ */
+function normalizeStatus(raw: string | undefined): MeSubscription['status'] {
+  if (raw === 'past_due') return 'paused';
+  return (raw || 'none') as MeSubscription['status'];
+}
+
+/**
  * GET /me/subscription — auth'd.
  *
  * Tries gateway paths used in prod (/matching/me/… first). Throws on hard
@@ -386,11 +418,17 @@ export function parseOnboardingStatus(raw: unknown): OnboardingStatus | undefine
  * invents status "none" from a 5xx (that re-prompted paid users).
  */
 export async function fetchMeSubscription(): Promise<MeSubscription> {
-  const normalize = (body: MeSubscription & LegacySubscriptionFields): MeSubscription => ({
+  const normalize = (
+    body: Omit<MeSubscription, 'status'> & { status?: string } & LegacySubscriptionFields
+  ): MeSubscription => ({
     plan: body.plan ?? null,
-    status: body.status ?? 'none',
+    status: normalizeStatus(body.status),
     access_until: passEnd(body),
     cancel_at_period_end: Boolean(body.cancel_at_period_end),
+    renews: Boolean(body.renews),
+    next_charge_at: body.next_charge_at || undefined,
+    paused_since: body.paused_since || undefined,
+    kind: body.kind === 'subscription' || body.kind === 'pass' ? body.kind : '',
     agent: body.agent ?? null,
     queued_matches: body.queued_matches ?? 0,
     delivered_this_week: body.delivered_this_week ?? 0,
@@ -401,7 +439,7 @@ export async function fetchMeSubscription(): Promise<MeSubscription> {
   let lastErr: unknown;
   for (const path of paths) {
     try {
-      const body = await authRuntime().fetch<MeSubscription>(path);
+      const body = await authRuntime().fetch<Parameters<typeof normalize>[0]>(path);
       return normalize(body);
     } catch (err) {
       lastErr = err;

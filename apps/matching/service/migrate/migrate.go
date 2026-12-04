@@ -17,7 +17,9 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/pkg/portfolio"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
+	"github.com/stawi-opportunities/opportunities/pkg/whatsappbot"
 )
 
 // SystemPrincipalService is the service name of the product-schema system
@@ -54,6 +56,8 @@ func Models() []any {
 	models = append(models, billing.Schema()...)
 	models = append(models, candidatestore.Schema()...)
 	models = append(models, destination.Schema()...)
+	models = append(models, whatsappbot.Schema()...)
+	models = append(models, portfolio.Schema()...)
 	return models
 }
 

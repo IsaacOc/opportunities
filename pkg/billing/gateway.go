@@ -14,6 +14,10 @@ const (
 	StatusPaid Status = "paid"
 	// StatusFailed — provider reported failure / cancel.
 	StatusFailed Status = "failed"
+	// StatusRefunded — a paid checkout whose money was given back (an
+	// operator recorded the refund; see Store.MarkRefunded). Whatever it
+	// bought is withdrawn.
+	StatusRefunded Status = "refunded"
 )
 
 // Route labels how a checkout is collected. Opportunities always sends the
@@ -39,10 +43,14 @@ type CheckoutRequest struct {
 	// properties.au_name = display name. Empty → fall back to CandidateID.
 	ProfileID string
 	Plan      Plan
-	// Country is ledger/analytics only (not used for routing).
+	// Country (ISO 3166-1 alpha-2, the edge's CF-IPCountry) picks the
+	// charge currency and price (PriceFor).
 	Country string
-	Email   string
-	Phone   string
+	// Currency is the payer's choice among PriceOptions: "USD" pays by card
+	// in USD where the locality offers it; "" is the country's default.
+	Currency string
+	Email    string
+	Phone    string
 }
 
 // CheckoutResult is the outcome of starting a payment.
@@ -54,6 +62,20 @@ type CheckoutResult struct {
 	// RedirectURL is the hosted checkout page (StatusRedirect).
 	RedirectURL string
 	Error       string
+	// Kind is KindSubscription when the checkout started a billing
+	// subscription (SubscriptionID is then billing's subscription id), and
+	// KindInvoice when it pays a billing invoice of a one-time purchase.
+	Kind string
+	// BillingInvoiceID is the signup invoice of a subscription checkout,
+	// or the invoice of a one-time purchase (KindInvoice).
+	BillingInvoiceID string
+	// BillingSessionRef is billing's checkout session of a one-time
+	// purchase (KindInvoice); PromptID stays the purchase id.
+	BillingSessionRef string
+	// AmountMinor and Currency are what the payer is charged (hundredths of
+	// the currency unit); the ledger records them.
+	AmountMinor int64
+	Currency    string
 }
 
 // StatusResult is the outcome of polling a payment.

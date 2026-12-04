@@ -231,6 +231,9 @@ func (d *Dispatcher) deliver(ctx context.Context, a Alert, id string) error {
 	if d.ProfileID != nil {
 		profileID = d.ProfileID(ctx, a.CandidateID)
 	}
+	// No channel is named: service-notification delivers on the channel of
+	// the profile's contact (WhatsApp for a phone, through the template's
+	// extra.whatsapp; email for an email address).
 	return notify.Send(ctx, d.Notify, notify.Message{
 		ID:          id,
 		Template:    template,

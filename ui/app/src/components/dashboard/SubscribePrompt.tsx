@@ -2,14 +2,20 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { OFFERED_PLANS } from '@/utils/plans';
+import { paymentMethodsSentence } from '@/utils/paymentMethods';
+import { useProductPrice } from '@/utils/localPrice';
+import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import type { TierAccess } from '@/utils/freeTier';
+import { PausedRenewAction } from '@/components/dashboard/PausedRenewAction';
+import { useI18n } from '@/i18n/I18nProvider';
 
 /**
  * The subscription step after onboarding: a free seeker has seen their top
  * matches; to keep using Stawi CV fully they subscribe. Price and plan come
- * from the plan catalog (utils/plans.ts mirrors pkg/billing.Catalog);
- * checkout is the existing hosted checkout (startCheckoutAndNavigate).
- * Paid seekers never see it.
+ * from the plan catalog (utils/plans.ts mirrors pkg/billing.Catalog), priced
+ * for the visitor's country by GET /billing/plans; checkout is the existing
+ * hosted checkout (startCheckoutAndNavigate).
+ * Paid seekers never see it; a paused plan is offered its renewal instead.
  */
 export function SubscribePrompt({
   tier,
@@ -22,16 +28,18 @@ export function SubscribePrompt({
   onComparePlans?: () => void;
 }) {
   const plan = OFFERED_PLANS[0];
+  const price = useProductPrice(plan?.id ?? 'starter');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (tier.paid || !plan) return null;
+  if (tier.paused) return <PausedPrompt />;
 
-  async function subscribe() {
+  async function subscribe(currency?: string) {
     if (!plan || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await startCheckoutAndNavigate({ plan_id: plan.id });
+      await startCheckoutAndNavigate({ plan_id: plan.id, currency });
     } catch (e) {
       setError(
         `We couldn't open checkout (${e instanceof Error && e.message ? e.message : 'network error'}). You have not been charged.`
@@ -62,13 +70,14 @@ export function SubscribePrompt({
       </ul>
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
         <Button
-          onClick={() => void subscribe()}
+          onClick={() => void subscribe(price.currency || undefined)}
           loading={busy}
           disabled={busy}
           data-testid="subscribe-now"
         >
-          {busy ? 'Opening checkout…' : `Subscribe for US$${plan.price}`}
+          {busy ? 'Opening checkout…' : `Subscribe for ${price.display}`}
         </Button>
+        <UsdCardOption usd={price.usdCard} disabled={busy} onClick={() => void subscribe('USD')} />
         {onComparePlans && (
           <button type="button" className="link text-sm" onClick={onComparePlans}>
             See plan details
@@ -76,14 +85,38 @@ export function SubscribePrompt({
         )}
       </div>
       <p className="mt-3 text-xs text-secondary">
-        {plan.name} plan: one month of access, no automatic renewal. Card or mobile money. You are
-        only charged after you confirm on the payment page.
+        {plan.name} plan: renews every month until you cancel.{' '}
+        {paymentMethodsSentence(price.methods)} You are only charged after you confirm on the
+        payment page.
       </p>
       {error && (
         <p className="callout-danger mt-3" role="alert">
           {error}
         </p>
       )}
+    </section>
+  );
+}
+
+/**
+ * A paused monthly plan on the free shortlist: renew it (the outstanding
+ * renewal's pay page) to get the full plan back at once.
+ */
+function PausedPrompt() {
+  const { t } = useI18n();
+  return (
+    <section
+      aria-labelledby="paused-prompt-h"
+      data-testid="paused-prompt"
+      className="rounded-xl border-[1.5px] border-warning bg-warning-soft px-4 py-5 sm:px-6"
+    >
+      <h3 id="paused-prompt-h" className="text-xl font-bold text-main">
+        {t('dash.planPaused')}
+      </h3>
+      <p className="mt-2 text-main">{t('dash.planPausedHint')}</p>
+      <div className="mt-4">
+        <PausedRenewAction />
+      </div>
     </section>
   );
 }

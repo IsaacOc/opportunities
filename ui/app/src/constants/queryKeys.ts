@@ -13,6 +13,9 @@ export const QUERY_KEYS = {
   // Structured profile + match preferences (GET /me/profile-fields)
   PROFILE_FIELDS: ['profile-fields'] as const,
 
+  // "My work" portfolio (GET /me/portfolio); null when not deployed
+  PORTFOLIO: ['me-portfolio'] as const,
+
   // CV + placement readiness (GET /me/cv)
   ME_CV: ['me-cv'] as const,
 
@@ -31,4 +34,7 @@ export const QUERY_KEYS = {
 
   // Billing plans (/billing/plans)
   BILLING_PLANS: ['billing-plans'] as const,
+
+  // Payment currency + message language (GET /me/preferences)
+  ME_PREFERENCES: ['me-preferences'] as const,
 } as const;

@@ -25,6 +25,7 @@ import (
 	atsconfig "github.com/stawi-opportunities/opportunities/apps/ats/config"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 )
 
 // ATSBaseTestSuite boots Postgres via testcontainers (golang-patterns / testing-go).
@@ -51,8 +52,14 @@ type Deps struct {
 	Outbox      repository.OutboxRepository
 	Idempotency repository.IdempotencyRepository
 	Talent      *FakeTalent
+	Portfolios  *FakePortfolios
 	Partitions  *FakePartitions
 	Emails      *FakeEmails
+	Catalog     *FakeCatalog
+	// Checkout is the hosted checkout paid posts are bought through;
+	// Ledger the posting checkout ledger (real, in the test database).
+	Checkout *FakeCheckout
+	Ledger   *billing.Store
 	// cfg is the service config, reused by OwnerDatastore.
 	cfg atsconfig.Config
 }
@@ -164,10 +171,21 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 	idem := repository.NewIdempotencyRepository(ctx, dbPool, workMan)
 
 	talent := NewFakeTalent()
+	portfolios := NewFakePortfolios()
+	catalog := &FakeCatalog{}
 	partitions := &FakePartitions{TenantID: "stawicv-tenant"}
 	emails := &FakeEmails{}
+	checkout := &FakeCheckout{}
+	sqlDB, err := dbPool.DB(ctx, false).DB()
+	require.NoError(t, err)
+	ledger := billing.NewStore(sqlDB)
 	biz := business.NewService(business.Deps{
+		PostCheckout: checkout,
+		PostLedger:   ledger,
 		Workspaces:   repository.NewWorkspaceRepository(dbPool, TestRegistry),
+		Posts:        repository.NewPostRepository(dbPool, PostRegistry),
+		Catalog:      catalog,
+		Drafts:       repository.NewPostDraftRepository(dbPool, PostRegistry),
 		Partitions:   partitions,
 		Emails:       emails,
 		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),
@@ -180,6 +198,7 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 		AiRuns:       repository.NewAiRunRepository(ctx, dbPool, workMan),
 		Idempotency:  idem,
 		Matching:     talent,
+		Portfolios:   portfolios,
 		Billing:      business.LedgerBillingEmitter{Prefix: "result_hire"},
 		Notify: business.NotificationNotifier{
 			Outbox: outbox, Notify: notifyClient, RetryBase: time.Millisecond,
@@ -195,14 +214,22 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 		Outbox:      outbox,
 		Idempotency: idem,
 		Talent:      talent,
+		Portfolios:  portfolios,
 		Partitions:  partitions,
 		Emails:      emails,
+		Catalog:     catalog,
+		Checkout:    checkout,
+		Ledger:      ledger,
 		cfg:         cfg,
 	}
 }
 
 // TestRegistry is the workspace registry partition in tests.
 var TestRegistry = repository.Registry{TenantID: "stawicv-tenant", PartitionID: "stawicv-registry"}
+
+// PostRegistry is where free job posts live: the Stawi CV partition, the
+// one every signed-in user's token names (CandidateContext).
+var PostRegistry = repository.Registry{TenantID: "stawicv-tenant", PartitionID: "stawicv-partition"}
 
 // calendarOr is cal, or the in-process fake of service_calendar's port.
 func calendarOr(cal business.InterviewCalendar) business.InterviewCalendar {

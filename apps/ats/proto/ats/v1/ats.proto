@@ -180,6 +180,16 @@ service AtsService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (common.v1.method_permissions) = {permissions: ["ats_application_view"]};
   }
+  // GetApplicantPortfolio is the applicant's "My work" (photos, past work,
+  // links) for an application in this workspace. Only on an actual
+  // application — the candidate applied themselves (not a profile added by
+  // hand or from the talent pool) — that is active or hired.
+  // FAILED_PRECONDITION otherwise. Photo URLs are signed and
+  // expire after 15 minutes; call again to refresh them.
+  rpc GetApplicantPortfolio(GetApplicantPortfolioRequest) returns (GetApplicantPortfolioResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {permissions: ["ats_application_view"]};
+  }
   rpc AdvanceApplication(AdvanceApplicationRequest) returns (AdvanceApplicationResponse) {
     option (common.v1.method_permissions) = {permissions: ["ats_application_manage"]};
   }
@@ -283,7 +293,7 @@ service AtsService {
   // applications (profile_id from the token) across every employer.
 
   // ApplyToJob applies the caller to a job that is open and published on
-  // the public board. consent must be true. Applying again while the
+  // the public board (a Hire job or a free post). consent must be true. Applying again while the
   // application is active returns it with created=false (idempotent); a
   // candidate can apply again after a rejection. At most 20 applications
   // per candidate per hour (RESOURCE_EXHAUSTED beyond). NOT_FOUND when the
@@ -312,6 +322,71 @@ service AtsService {
   rpc ScreenSummary(ScreenSummaryRequest) returns (ScreenSummaryResponse) {
     option (common.v1.method_permissions) = {permissions: ["ats_ai_use"]};
   }
+
+  // --- Job posts (households and small businesses; self-service) ---
+  //
+  // Any signed-in Stawi CV user with a verified email or phone can post a
+  // job. A poster's first post is free for 7 days (once per person: their
+  // profile and every verified email, phone and contact); every other
+  // post, a longer one or more days on one is bought once at the posting
+  // prices (GetPostingConfig.prices) through the hosted checkout, alone or
+  // in a pack of posts of one length. A post bought and not yet paid waits
+  // (status awaiting_payment) and goes up when the payment lands; a
+  // refunded payment takes its posts down. The first post creates the poster's personal Hire
+  // workspace (its own tenancy partition, owner role), and every post is a
+  // job there: seekers apply in the site (ApplyToJob), the poster is told
+  // of each application, and manages applicants in Stawi CV Hire like any
+  // employer. These RPCs act only on the caller's own posts (others are
+  // NOT_FOUND). No contact number is collected or shown: seekers apply,
+  // employers reach them through Hire. Every post goes to the public board
+  // through the same listing path as Hire jobs; the catalog holds a first
+  // post (and any text that looks like a scam) for review.
+
+  // GetPostingConfig says whether posting is available to the caller and
+  // its limits. Clients show "Post a job" only when enabled is true.
+  rpc GetPostingConfig(GetPostingConfigRequest) returns (GetPostingConfigResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // CreatePost posts a job for duration_days: free when it is the
+  // caller's free post (free_post_days), else from an unused credit of
+  // that length, else it waits for payment and payment carries the
+  // checkout to send the poster to. At most 3 new posts per poster per 24
+  // hours and 10 open posts per poster, plus a site-wide daily cap
+  // (RESOURCE_EXHAUSTED). FAILED_PRECONDITION when posting is off.
+  rpc CreatePost(CreatePostRequest) returns (CreatePostResponse) {}
+  // ListMyPosts is the caller's posts, newest first.
+  rpc ListMyPosts(ListMyPostsRequest) returns (ListMyPostsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetMyPost(GetMyPostRequest) returns (GetMyPostResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // UpdateMyPost edits an open post (each field set replaces the stored
+  // one). The edit goes through the same review checks as a new post.
+  rpc UpdateMyPost(UpdateMyPostRequest) returns (UpdateMyPostResponse) {}
+  // CloseMyPost takes the post off the board for good (closing a closed
+  // post changes nothing).
+  rpc CloseMyPost(CloseMyPostRequest) returns (CloseMyPostResponse) {}
+  // RenewMyPost buys duration_days more for the post: added to a running
+  // post's end, from now for one that expired up to 60 days ago, and the
+  // first days of one awaiting payment (FAILED_PRECONDITION otherwise). An
+  // unused credit of that length is used at once; otherwise payment
+  // carries the checkout and the days are added when it is paid.
+  rpc RenewMyPost(RenewMyPostRequest) returns (RenewMyPostResponse) {}
+  // BuyPostPack starts the checkout for a posting product (a pack of posts
+  // of one length, GetPostingConfig.prices): its credits are used by the
+  // next posts and renewals of that length.
+  rpc BuyPostPack(BuyPostPackRequest) returns (BuyPostPackResponse) {}
+  // GetPostPayment is the state of one of the caller's posting checkouts
+  // (the page the checkout returns to polls it): a paid checkout is
+  // applied on the spot. NOT_FOUND for anyone else's.
+  rpc GetPostPayment(GetPostPaymentRequest) returns (GetPostPaymentResponse) {}
+  // ClaimPostDraft opens a job post sent by WhatsApp or SMS (the one-time
+  // link the reply carried) to prefill the post form. The caller must be
+  // signed in with the phone number the message came from
+  // (PERMISSION_DENIED otherwise); an unknown, expired (24 hours) or
+  // someone else's link is NOT_FOUND. Nothing is posted until CreatePost.
+  rpc ClaimPostDraft(ClaimPostDraftRequest) returns (ClaimPostDraftResponse) {}
 }
 
 // --- Domain messages (unchanged contract) ---
@@ -525,6 +600,34 @@ message GetApplicationResponse {
   Application application = 1;
 }
 
+message GetApplicantPortfolioRequest {
+  string application_id = 1;
+}
+message PortfolioPhoto {
+  string id = 1;
+  string caption = 2;
+  // url / thumb_url: signed, short-lived, private (never cache or share).
+  string url = 3;
+  string thumb_url = 4;
+  int32 width = 5;
+  int32 height = 6;
+}
+message PortfolioWork {
+  string title = 1;
+  string where = 2;
+  string when = 3;
+  string description = 4;
+}
+message PortfolioLink {
+  string url = 1;
+  string label = 2;
+}
+message GetApplicantPortfolioResponse {
+  repeated PortfolioPhoto photos = 1;
+  repeated PortfolioWork work = 2;
+  repeated PortfolioLink links = 3;
+}
+
 message AdvanceApplicationRequest {
   string id = 1;
   string to_stage = 2;
@@ -684,6 +787,10 @@ message Workspace {
   // The caller's role here: owner | recruiter | interviewer.
   string role = 4;
   string created_at = 5;
+  // company (a Hire workspace) or personal (made for a household or small
+  // business on their first free job post; it holds their posts and
+  // applicants, and its jobs are edited on the Post a job page).
+  string kind = 6;
 }
 
 message Member {
@@ -763,3 +870,232 @@ message RemoveMemberRequest {
   string profile_id = 1;
 }
 message RemoveMemberResponse {}
+
+// --- Free job posts ---
+
+message Pay {
+  // Whole currency units; 0 when not given. min <= max when both set.
+  int64 min = 1;
+  int64 max = 2;
+  // ISO 4217 (KES, UGX, TZS, RWF, ...); defaults from the country.
+  string currency = 3;
+  // hour | day | week | month | job
+  string period = 4;
+}
+
+message Post {
+  // The post's id: also its listing's id on the public board.
+  string id = 1;
+  // The occupation the poster picked ("House help"), shown as the title
+  // unless title is set.
+  string occupation = 2;
+  string title = 3;
+  string description = 4;
+  string town = 5;
+  // ISO 3166-1 alpha-2.
+  string country = 6;
+  Pay pay = 7;
+  // full_time | part_time | temporary | casual
+  string employment_type = 8;
+  // YYYY-MM-DD; empty = as soon as possible.
+  string start_date = 9;
+  // Fields 10 and 11 were the contact phone and method (removed: seekers
+  // apply in the site instead).
+  reserved 10, 11;
+  reserved "contact_phone", "contact_method";
+  // Optional: a small business's name (households leave it empty).
+  string business_name = 12;
+  // open | closed | expired
+  string status = 13;
+  string expires_at = 14;
+  string created_at = 15;
+  string updated_at = 16;
+  // Set when the text looked like a scam to the automatic check (fee, mlm,
+  // phone_only): the post waits for a moderator.
+  string hold_reason = 17;
+  // True when the post can be renewed now (RenewMyPost).
+  bool renewable = 18;
+  // The poster's personal Hire workspace the post's applicants are in
+  // (send it as X-Workspace-Id to the employer RPCs).
+  string workspace_id = 19;
+  // True for the poster's one free post.
+  bool free = 20;
+  // The checkout the post waits on (its first payment or more days), ""
+  // when none (GetPostPayment).
+  string pending_payment_id = 21;
+}
+
+// PostPayment is a checkout the poster is sent to (redirect_url).
+message PostPayment {
+  string payment_id = 1;
+  string product_id = 2;
+  string redirect_url = 3;
+  int32 usd_cents = 4;
+  int32 days = 5;
+  int32 posts = 6;
+  // What the poster is charged: hundredths of the currency unit, the
+  // currency, and the amount as the poster reads it ("KES 650").
+  int64 amount_minor = 7;
+  string currency = 8;
+  string display = 9;
+}
+
+// PostPrice is one posting product.
+message PostPrice {
+  string product_id = 1;
+  // How long each post stays up.
+  int32 days = 2;
+  // Posts in the product (1, or a pack).
+  int32 posts = 3;
+  int32 usd_cents = 4;
+  int32 discount_percent = 5;
+  // The price for the caller's country (local currency where it has one,
+  // else USD): hundredths of the currency unit, currency and display text.
+  int64 amount_minor = 6;
+  string currency = 7;
+  string display = 8;
+}
+
+// PostCredits is how many unused paid posts of one length the caller has.
+message PostCredits {
+  int32 days = 1;
+  int32 count = 2;
+}
+
+message PostInput {
+  string occupation = 1;
+  string title = 2;
+  string description = 3;
+  string town = 4;
+  string country = 5;
+  Pay pay = 6;
+  string employment_type = 7;
+  string start_date = 8;
+  reserved 9, 10;
+  reserved "contact_phone", "contact_method";
+  string business_name = 11;
+}
+
+message GetPostingConfigRequest {}
+message GetPostingConfigResponse {
+  // False when posting is unavailable here (not configured, or the caller's
+  // account is not a Stawi CV account).
+  bool enabled = 1;
+  // Why posting is not possible for the caller yet, when enabled:
+  // "verification_required" (verify an email address or phone number
+  // first), or "".
+  string blocker = 2;
+  // Field 3 was the caller's verified phones (the contact number choice).
+  reserved 3;
+  reserved "verified_phones";
+  // The caller's personal Hire workspace, once they have posted ("" before).
+  string workspace_id = 10;
+  repeated int32 duration_days = 4;
+  int32 default_duration_days = 5;
+  int32 posts_per_day = 6;
+  int32 open_posts_max = 7;
+  int32 description_min = 8;
+  int32 description_max = 9;
+  // True while the caller has not had their free post.
+  bool free_post_available = 11;
+  // How long the free post stays up.
+  int32 free_post_days = 12;
+  // The posting products, shortest length first.
+  repeated PostPrice prices = 13;
+  // The caller's unused paid posts.
+  repeated PostCredits credits = 14;
+  // The caller's charge currency (the prices' currency).
+  string currency = 15;
+  // True where the caller may pay by card in USD instead (usd_cents) of the
+  // local price: send currency "USD" with the checkout.
+  bool usd_card = 16;
+}
+
+message CreatePostRequest {
+  PostInput post = 1;
+  // 7, 14 or 30 (0: the default, 7).
+  int32 duration_days = 2;
+  // The WhatsApp/SMS draft link token the post came from (ClaimPostDraft),
+  // if any: a post that needs paying is also sent its checkout link there.
+  string draft_token = 3;
+  // "USD" pays by card in USD where usd_card is offered; "" the local price.
+  string currency = 4;
+}
+message CreatePostResponse {
+  Post post = 1;
+  // Set when the post waits for payment: send the poster to redirect_url.
+  PostPayment payment = 2;
+}
+
+message ListMyPostsRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+message ListMyPostsResponse {
+  repeated Post posts = 1;
+  string next_page_token = 2;
+}
+
+message GetMyPostRequest {
+  string id = 1;
+}
+message GetMyPostResponse {
+  Post post = 1;
+}
+
+message UpdateMyPostRequest {
+  string id = 1;
+  // The new content (every field replaces the stored one).
+  PostInput post = 2;
+}
+message UpdateMyPostResponse {
+  Post post = 1;
+}
+
+message CloseMyPostRequest {
+  string id = 1;
+}
+message CloseMyPostResponse {
+  Post post = 1;
+}
+
+message RenewMyPostRequest {
+  string id = 1;
+  int32 duration_days = 2;
+  // "USD" pays by card in USD where usd_card is offered; "" the local price.
+  string currency = 3;
+}
+message RenewMyPostResponse {
+  Post post = 1;
+  // Set when the days wait for payment: send the poster to redirect_url.
+  PostPayment payment = 2;
+}
+
+message BuyPostPackRequest {
+  string product_id = 1;
+  // "USD" pays by card in USD where usd_card is offered; "" the local price.
+  string currency = 2;
+}
+message BuyPostPackResponse {
+  PostPayment payment = 1;
+}
+
+message GetPostPaymentRequest {
+  string payment_id = 1;
+}
+message GetPostPaymentResponse {
+  // pending | paid | failed | refunded
+  string status = 1;
+  string product_id = 2;
+  // The post the payment is for ("" for a pack bought on its own).
+  string post_id = 3;
+}
+
+message ClaimPostDraftRequest {
+  string token = 1;
+}
+message ClaimPostDraftResponse {
+  // The message's fields as a post form.
+  PostInput post = 1;
+  string expires_at = 2;
+}

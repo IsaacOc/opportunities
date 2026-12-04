@@ -48,6 +48,9 @@ const (
 	// for an interview an employer proposed
 	// (apps/ats MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED).
 	DefaultTemplateATSInterviewProposed = "template.opportunities.ats.interview.proposed"
+	// DefaultTemplateATSApplicantNew tells a free post's poster that a
+	// seeker applied (apps/ats MESSAGE_TEMPLATE_ATS_APPLICANT_NEW).
+	DefaultTemplateATSApplicantNew = "template.opportunities.ats.applicant.new"
 	// DefaultTemplateATSWorkspaceInvite is the Hire workspace invitation
 	// (apps/ats MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE).
 	DefaultTemplateATSWorkspaceInvite = "template.opportunities.ats.workspace.invite"
@@ -70,15 +73,29 @@ type Message struct {
 	// Email addresses a recipient who may have no profile yet (an invite):
 	// ContactLink.Detail. Used when ProfileID is empty.
 	Email string
+	// Phone addresses a phone number (E.164) directly, for a reply to a
+	// message the number sent (ContactLink.Detail). Used when ProfileID and
+	// Email are empty.
+	Phone string
+	// Channel restricts delivery to one channel ("whatsapp", "sms"). Only a
+	// reply to a message someone sent sets it (the channel that message came
+	// in on, e.g. the ATS post-intake replies). Everything else leaves it
+	// empty: service-notification picks the channel from the recipient's
+	// contact (WhatsApp for a phone, email for an email address).
+	Channel string
 	// ProfileID is the recipient profile (ContactLink.ProfileId). Required
-	// unless Email is set.
+	// unless Email or Phone is set.
 	// Notify resolves delivery via the person profile's attached contacts only
 	// — not CV-derived standalone contact_ids.
 	ProfileID string
-	// ContactID optional ContactLink.ContactId when known (must be a
-	// profile-attached identity contact, not a CV standalone id).
+	// ContactID is ContactLink.ContactId: with ProfileID, the profile's
+	// contact to use; alone, a profile-service contact that may have no
+	// profile (a message sender service-notification resolved), never a CV
+	// standalone id.
 	ContactID string
-	// Language optional preferred language code.
+	// Language optional preferred language code. Send asks
+	// service-notification for it only where the template is defined in
+	// it, else English (ResolveLanguage).
 	Language string
 	// Variables become Notification.Payload (template placeholders).
 	Variables map[string]any
@@ -100,8 +117,8 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 	if msg.Template == "" {
 		return fmt.Errorf("notify: template required")
 	}
-	if msg.ProfileID == "" && msg.Email == "" {
-		return fmt.Errorf("notify: profile_id or email required")
+	if msg.ProfileID == "" && msg.ContactID == "" && msg.Email == "" && msg.Phone == "" {
+		return fmt.Errorf("notify: profile_id, contact_id, email or phone required")
 	}
 
 	vars := msg.Variables
@@ -124,17 +141,26 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 		ProfileId:   msg.ProfileID,
 		ContactId:   msg.ContactID,
 	}
-	if msg.ProfileID == "" {
+	switch {
+	case msg.ProfileID != "":
+	case msg.ContactID != "":
+		// A profile-service contact with no profile (yet): service-notification
+		// resolves it to the address.
+		recipient = &commonv1.ContactLink{ContactId: msg.ContactID}
+	case msg.Email != "":
 		// service-notification delivers to a ContactLink's Detail as is.
 		recipient = &commonv1.ContactLink{Detail: msg.Email}
+	default:
+		recipient = &commonv1.ContactLink{Detail: msg.Phone}
 	}
 
 	n := &notificationv1.Notification{
 		Id:          msg.ID,
 		Recipient:   recipient,
 		Payload:     payload,
-		Language:    msg.Language,
+		Language:    ResolveLanguage(msg.Template, msg.Language),
 		Template:    msg.Template,
+		Type:        msg.Channel,
 		OutBound:    true,
 		AutoRelease: true,
 		Priority:    priority,

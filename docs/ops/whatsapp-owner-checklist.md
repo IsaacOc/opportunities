@@ -1,0 +1,253 @@
+# WhatsApp on Stawi CV — owner checklist
+
+Everything for WhatsApp is built and switched **off**. It goes live once the items
+below exist. Steps 1–8 happen in Meta's tools and only you (the business owner) can do
+them; steps 9–11 are for whoever operates the cluster. Design:
+`docs/superpowers/specs/2026-12-03-whatsapp-assistant-design.md`.
+
+What users get once it is on:
+
+- Message the Stawi CV number on WhatsApp (English or Swahili): search jobs, see their
+  matches, post a job (free), turn job alerts on/off, help.
+- Match alerts are the normal ones (the site's match alerts setting, same timing and
+  free-tier delay); the assistant's "Job alerts" turns that same setting on or off. The
+  matching service addresses the seeker's profile and names no channel:
+  service-notification picks it from the contact. A seeker reached by phone gets the alert
+  on WhatsApp as the approved template `stawi_job_matches` ("N new job matches"); one
+  reached by email gets the email. `STOP` / `ACHA` stops all WhatsApp messages from the
+  platform to that number (service-notification's opt-out; their match alert setting is
+  unchanged, so they still get alerts on another contact, e.g. email); `START` / `ENDELEA`
+  turns WhatsApp back on.
+
+## 1. Meta Business verification
+
+1. Go to <https://business.facebook.com> → **Settings** → **Business info**. Make sure
+   the legal name and address match your registration documents.
+2. **Security Center** → **Start verification**. Upload the business registration
+   certificate (and KRA PIN certificate if asked), and verify a domain you control
+   (`stawicv.com` or `stawi.org`: Business Settings → Brand safety → Domains → add, then
+   the DNS TXT record Meta shows).
+3. Wait for "Verified" (usually 1–5 working days). Without it you can only message a
+   few test numbers.
+
+## 2. Meta app and WhatsApp Business Account (WABA)
+
+1. <https://developers.facebook.com> → **My Apps** → **Create app** → type **Business**,
+   name e.g. `Stawi CV WhatsApp`, owned by the verified business.
+2. In the app, **Add product** → **WhatsApp** → **Set up**. Choose (or create) the
+   WhatsApp Business Account `Stawi CV`.
+3. In the WABA (Business Settings → Accounts → WhatsApp accounts → `Stawi CV`) add a
+   **payment method** (needed for template messages).
+
+## 3. Phone numbers
+
+The app has two numbers in the same WhatsApp Business Account: **"Stawi"** (sign-in codes for
+the whole platform; its id is `WHATSAPP_PHONE_NUMBER_ID` in the Secret) and **"Stawi CV"**
+(this assistant, matches and alerts; its id goes in `WHATSAPP_PHONE_NUMBER_ID_STAWICV` in the
+deployment repo's `envs/prod/vars.env` — not secret). For each number:
+
+Current ids (2026-12-03): "Stawi" `1627852739093194` (the Secret's `WHATSAPP_PHONE_NUMBER_ID`),
+"Stawi CV" `1130988706368809`. Both may be Meta test numbers for now (Stawi CV is Meta's
++1 555 test number, which only messages the few test recipients you add in API Setup). For
+launch, add real Kenyan numbers to the same WhatsApp Business Account and change only the
+ids (vars.env for Stawi CV, the Secret for Stawi); nothing else changes. After a deploy, the
+integration's start log line `WhatsApp numbers configured` shows the ids in use, so you can
+check the Secret's number without decrypting it.
+
+1. Use a number that is **not** registered on any WhatsApp or WhatsApp Business app (or
+   delete that account first). A Kenyan mobile number is best for local trust.
+2. App → WhatsApp → **API Setup** → **Add phone number**. Display name: `Stawi CV`
+   (Meta approves the display name; it must match your brand). Category: *Professional
+   services* / *Employment*. Verify by SMS or voice code.
+3. Set a **two-step verification PIN** for the number and keep it with the other secrets.
+4. Copy the **Phone number ID** (API Setup page, under the number) and the
+   **WhatsApp Business Account ID**.
+
+## 4. Permanent access token (system user)
+
+1. Business Settings → **Users** → **System users** → **Add** → name `stawi-whatsapp`,
+   role **Admin**.
+2. **Assign assets**: the app (`Stawi CV WhatsApp`, full control) and the WABA
+   (`Stawi CV`, full control).
+3. **Generate new token** → app `Stawi CV WhatsApp` → expiry **Never** → permissions
+   `whatsapp_business_messaging` and `whatsapp_business_management` → Generate. Copy
+   it once; this is the **access token**. (Temporary 24-hour tokens from the API Setup
+   page must not be used.)
+
+## 5. App secret
+
+App → **App settings** → **Basic** → **App secret** → Show. Copy it. It signs every
+webhook call (`X-Hub-Signature-256`); messages without a valid signature are refused.
+
+## 6. Verify token
+
+Make up a long random string (e.g. `openssl rand -hex 32`). You paste the same value in
+Meta (step 7) and in our secret (step 9).
+
+## 7. Webhook (one for both numbers)
+
+App → WhatsApp → **Configuration** → **Webhook** → Edit. Meta sends both numbers' messages
+and delivery statuses to this one URL; we route each message by the number it was sent to.
+
+- **Callback URL**:
+  `https://api.stawi.org/notification/whatsapp/receive/notification/route-whatsapp-rx-d7gi6lkpf2t67dlsqreg`
+- **Verify token**: `WHATSAPP_VERIFY_TOKEN` from the Secret (step 9 shows how to read it).
+- Click **Verify and save** only after the integration runs (step 10).
+- **Webhook fields** → subscribe to **messages**.
+
+Messages people send to the "Stawi" number are not answered (it only sends codes).
+
+## 8. Message templates (submit for approval)
+
+Replies to someone who wrote to us in the last 24 hours need no template. Everything we send
+first — sign-in codes, new-applicant notices, match alerts, job post reminders — must be an approved template,
+and there is no SMS to fall back to. Submit all four in WhatsApp Manager → **Message
+templates** → **Create template** (or by API with the system-user token after merge), each in
+**English (`en`) only**. Do not add a Swahili (`sw`) version: the templates are English only
+for now, and the services always request the `en` template, Swahili-speaking contacts
+included. Variable samples are given in brackets. (Replies inside the 24-hour window, such as
+the assistant's Swahili answers, are free-form messages and need no template.)
+
+### 8.1 `stawi_login_code` — sign-in code (from the "Stawi" number)
+
+| Field | Value |
+|---|---|
+| Category | **Authentication** |
+| Code delivery | **Copy code** button |
+| Language | English (`en`) |
+| Body | Meta's fixed authentication text: "*{{1}} is your verification code.*" (Meta writes it; you only pick the language) |
+| Add security recommendation | On ("For your security, do not share this code.") |
+| Code expiration | 10 minutes |
+| Sample for {{1}} | `482913` |
+| Button text | "Copy code" |
+
+We send the code both as `{{1}}` and as the copy-code button value; the service already
+does this (service-notification seeds it on the contact verification template).
+
+### 8.2 `stawi_new_applicant` — someone applied to a free job post (from the "Stawi CV" number)
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `Someone applied for {{1}} on Stawi CV. Open your applicants to see their profile and reply.` |
+| Sample for {{1}} | `House help` |
+| Footer | `Never ask an applicant for money.` |
+| Button | Visit website — `See applicants`, static URL `https://stawicv.com/ats/` |
+
+### 8.3 `stawi_job_matches` — job match alert (from the "Stawi CV" number)
+
+The match alert templates (`template.opportunities.matches.ready`, `.free`, `.digest`) name
+this template in their `extra.whatsapp`, with the alert's match count as `{{1}}`; the matching
+setup Job writes them to service-notification. A match alert to a phone contact is sent as
+this template, so it must be approved before WhatsApp routes are switched on (step 10.5).
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `Hi! You have {{1}} new job matches on Stawi CV.` |
+| Sample for {{1}} | `3` |
+| Footer | `Reply STOP to stop these messages` |
+| Button | Visit website — `See my matches`, static URL `https://stawicv.com/dashboard/#matches` |
+
+### 8.4 `stawi_post_expiring` — a job post ends soon (from the "Stawi CV" number)
+
+The expiry reminder (`template.opportunities.post.expiring`, sent 48 hours before a post
+comes down) names this template in its `extra.whatsapp`, with the post's job title as `{{1}}`;
+the ATS writes it to service-notification at boot when paid posting is configured. A poster
+reached by phone gets it as this template. Submit it before paid posts are switched on.
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `Your job post {{1}} on Stawi CV ends in 2 days. Add days to keep it up; your applicants stay in your list.` |
+| Sample for {{1}} | `House help` |
+| Footer | `Never ask an applicant for money.` |
+| Button | Visit website — `Add days`, static URL `https://stawicv.com/post-job/#mine` |
+
+Notes:
+
+- Names, the `en` language and the order of `{{1}}` must match exactly: the services send
+  these names in `en` with these parameters.
+- The utility templates are about things the user asked for (their post, their alerts).
+  If Meta re-categorises one as *Marketing*, accept: it still works, costs more, and users who
+  block marketing messages will not get it.
+- Until `stawi_login_code` is approved, phone users get sign-in codes only if they messaged us
+  in the last 24 hours; switch WhatsApp on only after it is approved.
+
+## 9. Secrets (done 2026-12-03)
+
+All WhatsApp credentials live in one SOPS Secret, `whatsapp-meta` in `prod-communications`
+(`envs/prod/secrets/whatsapp-meta.sops.yaml` in `stawi-org/deployment.manifests`), created by the
+owner: `WHATSAPP_APP_SECRET` (step 5), `WHATSAPP_VERIFY_TOKEN` (step 6),
+`WHATSAPP_ACCESS_TOKEN` (step 4), `WHATSAPP_PHONE_NUMBER_ID` (step 3),
+`WHATSAPP_BUSINESS_ACCOUNT_ID` and `META_BUSINESS_ID` (`1847239899731703`). The integration
+reads them from the Secret; nothing is copied into the settings service and nobody pastes the
+token anywhere. Do not paste secrets into chat or tickets.
+
+To read the verify token back for step 7 (after Flux has applied the Secret), on a machine with
+cluster access; it prints only on your terminal:
+
+```sh
+kubectl -n prod-communications get secret whatsapp-meta -o jsonpath='{.data.WHATSAPP_VERIFY_TOKEN}' | base64 -d; echo
+```
+
+## 10. Turn it on (operator)
+
+In this order (each is a commit in the deployment repo unless noted):
+
+1. Release service-notification (PR antinvestor/service-notification#837) and
+   opportunities (PR stawi-opportunities/opportunities#336 and the follow-up that sends
+   match alerts by contact), and bump the `service-notification`,
+   `service-notification-whatsapp`, matching and ATS image tags. The matching setup Job
+   saves the match alert templates with their `extra.whatsapp` (step 8.3).
+2. Secrets: done (step 9).
+3. Remove the 0-replicas post-renderer patch on `service-notification-whatsapp`; check
+   `/readyz`.
+4. Matching: `WHATSAPP_ASSISTANT_ENABLED=true` (creates the inbound stream's consumer).
+5. Only once `stawi_login_code`, `stawi_new_applicant` and `stawi_job_matches` are
+   **Approved** in English (step 8): match alerts and new-applicant notices to
+   phone contacts start going out on WhatsApp as soon as the routes exist.
+   `WHATSAPP_ENABLED=true` in `envs/prod/vars.env`, then
+   `flux reconcile kustomization prod-communications-bootstrap --with-source`: the Job
+   writes the WhatsApp routes. From this moment phone contacts are reached on WhatsApp
+   (there is no SMS provider; a number not on WhatsApp gets nothing and must use email).
+6. Save the webhook in Meta (step 7) — Meta calls our verify URL.
+7. If free posting is on (`POSTS_ENABLED=true` on ATS): `POSTS_INTAKE_ENABLED=true` and
+   `POSTS_INTAKE_PARTITION_ID=d7gi6lkpf2t67dlsqreg` on ATS, and
+   `WHATSAPP_ASSISTANT_POSTS_ENABLED=true` on matching.
+
+## 11. Smoke test (operator + owner)
+
+From a phone with WhatsApp:
+
+1. Send `hi` → the menu arrives (a list with "Search jobs" …).
+2. Search: `1` → `house help` → `Nairobi` → results with links; `more` → next page.
+3. Send `habari` → Swahili menu.
+4. On a phone number that signed in to stawicv.com: My matches shows your matches.
+5. Alerts → Turn on (a seeker whose sign-in contact is this phone); after a new match the
+   alert arrives on WhatsApp as `stawi_job_matches`, when the normal match alert is due.
+6. `STOP` → confirmation; no WhatsApp alert arrives after; `START` turns WhatsApp back on.
+7. Post a job (if posting is on): answer the questions, Send → a link arrives; open it,
+   sign in with the same number, publish.
+
+## Turning it off
+
+Set `WHATSAPP_ENABLED=false` and reconcile the communications bootstrap (the routes are
+removed; phone contacts then have no channel), set `WHATSAPP_ASSISTANT_ENABLED=false` on
+matching, then put the 0-replicas patch back on
+the integration. Messages people send meanwhile are kept in the queue
+for a while; nothing is lost on the user side except replies.
+
+## Costs and limits to know
+
+- Meta charges per message for templates we start (alerts); replies to users inside 24
+  hours are free for service conversations. Match alerts follow the normal match alert
+  cadence (opt-in `match_alerts`, free-tier delay), so that cadence sets the cost; there is
+  no separate WhatsApp daily cap.
+- New numbers start at a messaging limit (about 250 business-initiated conversations a
+  day) that rises with good quality ratings. Keep the alert opt-in only.
+- Each user can send 20 messages per 10 minutes and 150 a day to the assistant; beyond
+  that they get one "slow down" reply.

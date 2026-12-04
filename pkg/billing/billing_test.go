@@ -225,6 +225,32 @@ func TestPaymentGateway_HostedCheckoutPreferred(t *testing.T) {
 	require.Equal(t, res.PromptID, ret.Query().Get("prompt_id"))
 }
 
+// A job post returns to the post-a-job page (which polls the payment) and
+// is charged its exact catalog price as a one-time product.
+func TestPaymentGateway_HostedCheckout_PostingProduct(t *testing.T) {
+	t.Parallel()
+	fc := &fakeCheckout{create: billing.CreateHostedSessionResult{Ref: "sess_p", PageURL: "https://pay.stawi.org/c/sess_p"}}
+	g := billing.NewPaymentGatewayWithCheckout(nil, fc, billing.GatewayOptions{PublicSiteURL: "https://stawicv.com"})
+	product, ok := billing.PostingProductByID("post_14d_x5")
+	require.True(t, ok)
+	res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
+		CandidateID: "poster_1", ProfileID: "poster_1", Plan: product.Plan,
+	})
+	require.NoError(t, err)
+	require.Equal(t, billing.StatusRedirect, res.Status)
+	require.Equal(t, "34.00", fc.last.Amount)
+	require.Equal(t, "USD", fc.last.Currency)
+	require.Equal(t, []string{"card"}, fc.last.Methods, "the same methods as every checkout")
+	require.Equal(t, "one_time", fc.last.Metadata["product"])
+	require.Equal(t, "post_14d_x5", fc.last.Metadata["product_id"])
+	require.Equal(t, "https://stawicv.com/post-job/?payment="+res.PromptID, fc.last.ReturnURL)
+
+	seven, _ := billing.PostingProductByID("post_7d_x5")
+	_, err = g.CreateCheckout(context.Background(), billing.CheckoutRequest{CandidateID: "poster_1", Plan: seven.Plan})
+	require.NoError(t, err)
+	require.Equal(t, "21.25", fc.last.Amount, "cents are charged exactly")
+}
+
 func TestPaymentGateway_HostedCheckout_ProfileIDFallsBackToCandidate(t *testing.T) {
 	fc := &fakeCheckout{
 		create: billing.CreateHostedSessionResult{
@@ -304,6 +330,7 @@ type fakeStore struct {
 	released   int
 	stuck      int64
 	superseded int64
+	duplicates int64
 	outcomes   map[string]string
 }
 
@@ -400,6 +427,10 @@ func (s *fakeStore) CountStuckActivations(context.Context) (int64, error) { retu
 
 func (s *fakeStore) CountSupersededSince(context.Context, time.Time) (int64, error) {
 	return s.superseded, nil
+}
+
+func (s *fakeStore) CountDuplicateSubscriptionsUnrefunded(context.Context) (int64, error) {
+	return s.duplicates, nil
 }
 
 func (s *fakeStore) ListPending(_ context.Context, limit int) ([]billing.Checkout, error) {
@@ -664,11 +695,13 @@ func TestReconciler_ReportsStuckAndSupersededActivations(t *testing.T) {
 	store := newFakeStore()
 	store.stuck = 2
 	store.superseded = 1
+	store.duplicates = 3
 	rec := billing.NewReconciler(store, &fakeGateway{}, billing.NewActivator(store, &fakeActivator{}), 10)
 	res, err := rec.Run(context.Background())
 	require.NoError(t, err)
 	require.EqualValues(t, 2, res.StuckActivations)
 	require.EqualValues(t, 1, res.SupersededLast24h)
+	require.EqualValues(t, 3, res.DuplicateSubscriptionsUnrefunded)
 }
 
 type countingFulfiller struct{ calls int }
@@ -859,4 +892,44 @@ func TestActivator_PromptIDKeysGrantWithoutProviderID(t *testing.T) {
 	subs := &fakeActivator{changed: true}
 	require.NoError(t, billing.NewActivator(store, subs).Activate(context.Background(), "chk_9", billing.StatusPaid, "", ""))
 	require.Equal(t, "chk_9", subs.lastSub)
+}
+
+// A local-currency checkout links card in USD for the hosted page where the
+// payer's country may pay that way; USD checkouts, job posts and countries
+// not offered USD carry none.
+func TestPaymentGateway_HostedCheckout_CardAlternative(t *testing.T) {
+	t.Parallel()
+	post, ok := billing.PostingProductByID("post_14d_x5")
+	require.True(t, ok)
+	tests := []struct {
+		name     string
+		plan     billing.Plan
+		country  string
+		currency string
+		want     bool
+	}{
+		{name: "KES CV report", plan: billing.ATSReportProduct(), country: "KE", want: true},
+		{name: "the same report in USD", plan: billing.ATSReportProduct(), country: "KE", currency: "USD"},
+		{name: "Nigeria is not offered USD", plan: billing.ATSReportProduct(), country: "NG"},
+		{name: "job posts use the post page", plan: post.Plan, country: "KE"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fc := &fakeCheckout{create: billing.CreateHostedSessionResult{Ref: "sess_a", PageURL: "https://pay.stawi.org/c/sess_a"}}
+			g := billing.NewPaymentGatewayWithCheckout(nil, fc, billing.GatewayOptions{PublicSiteURL: "https://stawicv.com"})
+			res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
+				CandidateID: "cand_1", Plan: tt.plan, Country: tt.country, Currency: tt.currency,
+			})
+			require.NoError(t, err)
+			if !tt.want {
+				require.Empty(t, fc.last.Alternatives)
+				return
+			}
+			require.Len(t, fc.last.Alternatives, 1)
+			alt := fc.last.Alternatives[0]
+			require.Equal(t, "card", alt.MethodType)
+			require.Equal(t, "Pay by card in USD (US$2)", alt.Label)
+			require.Equal(t, "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref="+res.PromptID, alt.URL)
+		})
+	}
 }

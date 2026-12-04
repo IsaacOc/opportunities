@@ -26,6 +26,8 @@ import {
 } from '../../ui/app/src/utils/listing';
 import { categoryLabel } from '../../ui/app/src/utils/format';
 import { daysUntil } from '../../ui/app/src/utils/deadline';
+import { appliesInSite, isPostListing, posterLine, startLine } from '../../ui/app/src/utils/postListing';
+import { applyCopy } from '../../ui/app/src/apply/copy';
 
 import brand from '../../ui/data/brand.json';
 
@@ -372,6 +374,9 @@ export function buildJobPosting(
   opts: { url: string; descriptionHtml: string; now: number; siteUrl: string }
 ): Record<string, unknown> | null {
   if (redistributionForbidden(snap)) return null;
+  // A household's post names no hiring organisation, which Google requires:
+  // no JobPosting (and so nothing to leak about the poster).
+  if (isPostListing(snap) && attr(snap, 'poster') === 'household') return null;
   const title = cleanTitle(snap);
   const company = cleanCompany(snap);
   const posted = snap.posted_at ? isoInstant(snap.posted_at) : null;
@@ -435,7 +440,7 @@ export function buildJobPosting(
     ld.baseSalary = { '@type': 'MonetaryAmount', currency, value };
   }
 
-  if (snap.apply_url && /^https?:\/\//i.test(snap.apply_url)) {
+  if (!isPostListing(snap) && snap.apply_url && /^https?:\/\//i.test(snap.apply_url)) {
     // Applications happen on the employer's (or board's) site.
     ld.potentialAction = {
       '@type': 'ApplyAction',
@@ -521,6 +526,7 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     if (emp) facts.push(['Job type', emp]);
     if (sen) facts.push(['Level', sen]);
     facts.push(['Pay', pay || 'Not stated']);
+    if (isPostListing(snap)) facts.push(['Start', startLine(snap)]);
   } else if (pay) {
     facts.push(['Value', pay]);
   }
@@ -550,8 +556,12 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     }
   }
 
+  // Hire jobs and free posts are applied to here (#apply), never outside.
+  const inSite = appliesInSite(snap);
   const applyBtn = (cls: string) =>
-    !expired && safeExternalUrl(snap.apply_url)
+    inSite && !expired
+      ? `<a href="#apply" class="${cls}" data-testid="apply-in-site">${e(applyCopy('cta.apply'))}</a>`
+      : !inSite && !expired && safeExternalUrl(snap.apply_url)
       ? `<a href="${e(loginHref)}" class="${cls}" rel="nofollow" data-testid="apply-button"><span class="min-w-0 break-words">${e(applyLabel)}</span></a>`
       : `<a href="/${route.prefix}/" class="${cls}">Browse open ${e(route.plural.toLowerCase())}</a>`;
 
@@ -586,6 +596,9 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     '</header>',
     route.kind === 'job' ? skillsHtml(snap) : '',
     `<section class="prose-job mt-8" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${promoteSectionHeadingsHtml(descriptionHtml)}</section>`,
+    // A Hire job's or free post's apply panel; the island portals the live
+    // panel here.
+    inSite ? `<div data-slot="apply">${applyPanelHtml(snap, expired)}</div>` : '',
     // Slots the job island fills (OpportunityDetail, enhance mode): the
     // article above is kept, the interactive parts are added around it.
     '<div data-slot="after-description"></div>',
@@ -699,6 +712,32 @@ function skillsHtml(snap: JobSnapshot): string {
       : '',
     '</section>',
   ].join('');
+}
+
+/**
+ * The apply panel of a Hire job or free post (#apply), as a signed-out
+ * visitor sees it (ApplyPanel.tsx draws the same box). A post carries no
+ * contact details: seekers apply and the employer contacts them through
+ * Stawi CV.
+ */
+export function applyPanelHtml(snap: JobSnapshot, expired: boolean): string {
+  const e = escapeHtml;
+  const back = `/jobs/${encodeURIComponent(snap.slug)}/#apply`;
+  const post = isPostListing(snap);
+  const body = expired
+    ? `<p class="mt-3 text-main" data-testid="apply-closed">${e(applyCopy('err.closed'))}</p>`
+    : `<p class="mt-3 text-main">${e(applyCopy('signin.lead'))}</p>` +
+      `<a href="/login/?next=${e(encodeURIComponent(back))}" class="btn-primary btn-block btn-lg mt-4 h-auto whitespace-normal py-3 text-center leading-snug" rel="nofollow" data-testid="apply-signin">${e(applyCopy('signin.button'))}</a>`;
+  return (
+    '<section id="apply" aria-labelledby="apply-heading" class="mt-8 scroll-mt-28 rounded-leaf bg-surface-muted p-5 sm:p-6" data-testid="apply-panel">' +
+    `<h2 id="apply-heading" class="text-xl font-bold text-main">${e(applyCopy('panel.title'))}</h2>` +
+    (post ? `<p class="mt-1 text-sm text-secondary">${e(posterLine(snap))}</p>` : '') +
+    `<div aria-live="polite">${body}</div>` +
+    (post
+      ? `<p class="mt-4 text-sm text-secondary">${e(applyCopy('safety.lead'))}<a href="#report" class="link">${e(applyCopy('safety.report'))}</a>.</p>`
+      : '') +
+    '</section>'
+  );
 }
 
 function ago(iso: string, now: number): string {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 )
 
 // Scope is tenant+partition+actor from JWT claims.
@@ -55,7 +56,9 @@ type Deps struct {
 	Idempotency  repository.IdempotencyRepository
 
 	Matching MatchingTalent
-	Billing  BillingEmitter
+	// Portfolios reads an applicant's "My work" from matching (nil: none).
+	Portfolios ApplicantPortfolios
+	Billing    BillingEmitter
 	// Workspaces stores employer workspaces, members and invites.
 	Workspaces repository.WorkspaceRepository
 	// Partitions creates workspace tenancy partitions.
@@ -71,8 +74,29 @@ type Deps struct {
 	// WorkspaceOwnedMax caps the workspaces one person owns
 	// (0: WorkspaceOwnedLimit).
 	WorkspaceOwnedMax int64
-	Notify            Notifier
-	AI                AIAssistant
+	// Catalog says whether a listing is live; required to take
+	// applications to free posts (nil: posts take none).
+	Catalog CatalogListings
+	// Posts stores free job posts (nil: posting off).
+	Posts repository.PostRepository
+	// Drafts stores job posts sent by WhatsApp/SMS until confirmed (nil:
+	// intake off).
+	Drafts repository.PostDraftRepository
+	// DraftLimits bound drafts from messages (zero fields: the defaults).
+	DraftLimits repository.DraftLimits
+	// PostLimits bound new posts (zero fields: the defaults).
+	PostLimits repository.PostLimits
+	// PostCheckout opens the hosted checkout for posting products and
+	// polls it; PostLedger records those checkouts. Both nil: only the
+	// free post can be posted (paid posts answer UNAVAILABLE).
+	PostCheckout billing.Gateway
+	PostLedger   *billing.Store
+	// PostBilling confirms posting checkouts invoiced in service-billing
+	// (billing settles the invoice and issues its receipt). nil: posts
+	// are paid on sessions opened on the checkout service directly.
+	PostBilling billing.CollectionClient
+	Notify      Notifier
+	AI          AIAssistant
 	// Calendar is required: all availability, slots, and bookings go through service_calendar.
 	Calendar InterviewCalendar
 
@@ -84,6 +108,8 @@ type Deps struct {
 // Service is the ATS business layer.
 type Service struct {
 	Deps
+	// activator applies posting checkouts (with the Service as fulfiller).
+	activator *billing.Activator
 }
 
 // NewService constructs business with production-safe default peer ports.
@@ -91,6 +117,9 @@ type Service struct {
 func NewService(d Deps) *Service {
 	if d.Matching == nil {
 		d.Matching = EmptyTalent{}
+	}
+	if d.Portfolios == nil {
+		d.Portfolios = EmptyPortfolios{}
 	}
 	if d.Billing == nil {
 		d.Billing = LedgerBillingEmitter{Prefix: "result_hire"}
@@ -104,7 +133,14 @@ func NewService(d Deps) *Service {
 	if d.SlotWindowDays <= 0 {
 		d.SlotWindowDays = 14
 	}
-	return &Service{Deps: d}
+	s := &Service{Deps: d}
+	if d.PostCheckout != nil && d.PostLedger != nil {
+		s.activator = billing.NewActivator(d.PostLedger, refuseSubscriptions{}).WithOneTimeFulfiller(s)
+		if d.PostBilling != nil {
+			s.activator = s.activator.WithInvoices(d.PostBilling)
+		}
+	}
+	return s
 }
 
 func (s *Service) requireCalendar() error {

@@ -18,6 +18,11 @@ RUN go mod download
 
 COPY ./apps/crawler ./apps/crawler
 COPY ./pkg ./pkg
+# package ui embeds the free-tier limits and the plan catalog (ui/freetier.go: data/free_tier.json and
+# data/plans.json); pkg/billing imports it, so every image that builds pkg/billing needs these three files.
+COPY ./ui/freetier.go ./ui/freetier.go
+COPY ./ui/data/free_tier.json ./ui/data/free_tier.json
+COPY ./ui/data/plans.json ./ui/data/plans.json
 COPY ./seeds ./seeds
 COPY ./definitions/trustage ./definitions/trustage
 COPY ./definitions/stock-recipes ./definitions/stock-recipes
@@ -59,5 +64,8 @@ COPY --from=builder /app/definitions/stock-recipes /etc/stock-recipes
 # Opportunity kinds registry (OPPORTUNITY_KINDS_DIR default); loaded before
 # migrate and at runtime.
 COPY ./definitions/opportunity-kinds /etc/opportunity-kinds
+# Curated employer hosts source discovery checks on every run
+# (SOURCE_DISCOVERY_EMPLOYERS_FILE default).
+COPY ./definitions/discovery /etc/source-discovery
 
 ENTRYPOINT ["/crawler"]

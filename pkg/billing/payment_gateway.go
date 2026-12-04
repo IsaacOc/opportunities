@@ -4,12 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"buf.build/gen/go/antinvestor/payment/connectrpc/go/v2/v1/paymentv1connect"
 	paymentv1 "buf.build/gen/go/antinvestor/payment/protocolbuffers/go/v1"
+	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/util"
 	"github.com/rs/xid"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -26,6 +27,13 @@ type PaymentClient interface {
 
 // Compile-time assertion that the generated client satisfies our subset.
 var _ PaymentClient = (paymentv1connect.PaymentServiceClient)(nil)
+
+// CheckoutMethods returns the payment methods a USD checkout offers (the
+// hosted checkout page's method keys; the deployment maps each to a
+// provider). ui/data/plans.json repeats them as paymentMethods for the copy
+// the pages show ("Pay by card"); pkg/billing tests that both agree. A
+// local-currency checkout offers its locality's methods (MethodsFor).
+func CheckoutMethods() []string { return []string{"card"} }
 
 // GatewayOptions configures the production payment gateway.
 type GatewayOptions struct {
@@ -46,6 +54,20 @@ type GatewayOptions struct {
 	// CheckoutPublicBaseURL is optional override when the session response
 	// lacks pageUrl (normally checkout returns PublicBaseURL + /c/{ref}).
 	CheckoutPublicBaseURL string
+
+	// Partition is the payer's tenancy the sessions are opened in (the
+	// Stawi CV product partition): checkout offers that partition's payment
+	// methods and the payment is routed, received and receipted there.
+	// Empty: the tenancy of the request's claims, if any.
+	Partition Partition
+
+	// Invoices raises a billing invoice for each one-time purchase and
+	// opens billing's hosted checkout for it (CreateInvoice, then
+	// CollectPayment): billing settles the invoice on ConfirmPayment and
+	// sends the customer the receipt. nil: sessions are opened on the
+	// checkout service directly and no invoice or receipt is issued
+	// (billing not configured on this deploy).
+	Invoices InvoiceCollector
 }
 
 // paymentGateway collects through the hosted checkout page:
@@ -93,16 +115,21 @@ func (g *paymentGateway) CreateCheckout(ctx context.Context, req CheckoutRequest
 }
 
 func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutRequest) (CheckoutResult, error) {
+	price, err := PriceIn(req.Plan, req.Country, req.Currency)
+	if err != nil {
+		return CheckoutResult{}, err
+	}
 	sessionID := "chk_" + xid.New().String()
-	amount := formatPlanAmount(req.Plan)
-
-	methods := []string{"card"}
 
 	// JWT sub === profile_id → ProfileService.GetById → contacts[].detail.
 	profileID := strings.TrimSpace(req.ProfileID)
 	if profileID == "" {
 		profileID = strings.TrimSpace(req.CandidateID)
 	}
+	if g.opts.Invoices != nil {
+		return g.createInvoiceCheckout(ctx, req, price, sessionID, profileID)
+	}
+	tenantID, partitionID := g.payerTenancy(ctx)
 
 	meta := map[string]string{
 		"source":       "opportunities",
@@ -125,11 +152,7 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	// Single checkout identity: our minted chk_* is OrderRef, return URL,
 	// ledger prompt_id, SPA poll id, and webhook recovery key. GetSession
 	// resolves chk_* via order_ref (and session.Ref as secondary).
-	returnURL := g.successURL(sessionID)
-	if IsOneTimeProduct(req.Plan.ID) {
-		// Return to CV tab after one-time purchase.
-		returnURL = strings.TrimRight(g.opts.PublicSiteURL, "/") + "/dashboard/#cv?ats_report=" + url.QueryEscape(sessionID)
-	}
+	returnURL := g.returnURL(req.Plan.ID, sessionID)
 
 	sessionName := brand.Name + " " + req.Plan.Name
 	sessionDesc := req.Plan.Description
@@ -144,16 +167,19 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	created, err := g.checkout.CreateSession(ctx, CreateHostedSessionRequest{
 		Name:        sessionName,
 		Description: sessionDesc,
-		Amount:      amount,
-		Currency:    req.Plan.Currency,
+		Amount:      price.Amount(),
+		Currency:    price.Currency,
 		OrderRef:    sessionID,
 		ReturnURL:   returnURL,
 		// GetById(profileID): contacts[].detail = email/phone; properties.au_name.
-		ProfileID: profileID,
-		Email:     req.Email,
-		Phone:     req.Phone,
-		Methods:   methods,
-		Metadata:  meta,
+		ProfileID:    profileID,
+		Email:        req.Email,
+		Phone:        req.Phone,
+		Methods:      price.Methods,
+		Metadata:     meta,
+		TenantID:     tenantID,
+		PartitionID:  partitionID,
+		Alternatives: g.cardAlternatives(req, price, sessionID),
 	})
 	if err != nil {
 		return CheckoutResult{}, fmt.Errorf("billing: create checkout session: %w", err)
@@ -165,10 +191,12 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	}
 	if pageURL == "" {
 		return CheckoutResult{
-			Status:   StatusFailed,
-			Route:    RouteCheckout,
-			PromptID: sessionID,
-			Error:    "checkout page url missing",
+			Status:      StatusFailed,
+			Route:       RouteCheckout,
+			PromptID:    sessionID,
+			Error:       "checkout page url missing",
+			AmountMinor: price.AmountMinor,
+			Currency:    price.Currency,
 		}, nil
 	}
 
@@ -179,7 +207,149 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 		Route:       RouteCheckout,
 		PromptID:    sessionID,
 		RedirectURL: pageURL,
+		AmountMinor: price.AmountMinor,
+		Currency:    price.Currency,
 	}, nil
+}
+
+// returnURL is where the hosted checkout sends the payer back for a
+// purchase: it carries the purchase id the page polls.
+func (g *paymentGateway) returnURL(id PlanID, purchaseID string) string {
+	switch {
+	case IsPostingProduct(id):
+		// Back to the post-a-job page, which polls the payment and shows
+		// the post going up.
+		return strings.TrimRight(g.opts.PublicSiteURL, "/") + "/post-job/?payment=" + url.QueryEscape(purchaseID)
+	case IsOneTimeProduct(id):
+		// Return to CV tab after one-time purchase.
+		return strings.TrimRight(g.opts.PublicSiteURL, "/") + "/dashboard/#cv?ats_report=" + url.QueryEscape(purchaseID)
+	default:
+		return g.successURL(purchaseID)
+	}
+}
+
+// createInvoiceCheckout invoices the purchase in billing and opens
+// billing's hosted checkout for the invoice. The purchase id (chk_*) stays
+// the ledger key, return URL and poll id, and is the invoice's source_ref,
+// so a retried CreateInvoice returns the same invoice. The result carries
+// billing's session ref, which status polls, ConfirmPayment and refund
+// checks read.
+func (g *paymentGateway) createInvoiceCheckout(
+	ctx context.Context, req CheckoutRequest, price Price, purchaseID, profileID string,
+) (CheckoutResult, error) {
+	sourceType, itemType := invoiceSource(req.Plan.ID)
+	data := map[string]string{
+		"source":       "opportunities",
+		"plan_id":      string(req.Plan.ID),
+		"candidate_id": req.CandidateID,
+	}
+	if req.Country != "" {
+		data["country"] = req.Country
+	}
+	inv, err := g.opts.Invoices.CreateInvoice(ctx, InvoiceRequest{
+		SourceType:  sourceType,
+		SourceRef:   purchaseID,
+		ProfileID:   profileID,
+		Currency:    price.Currency,
+		Description: brand.Name + " " + req.Plan.Name,
+		ItemType:    itemType,
+		ItemRef:     string(req.Plan.ID),
+		AmountMinor: price.AmountMinor,
+		Data:        data,
+	})
+	if err != nil {
+		return CheckoutResult{}, err
+	}
+	collected, err := g.opts.Invoices.CollectPayment(ctx, CollectPaymentRequest{
+		InvoiceID:    inv.ID,
+		ReturnURL:    g.returnURL(req.Plan.ID, purchaseID),
+		Methods:      price.Methods,
+		Alternatives: g.cardAlternatives(req, price, purchaseID),
+	})
+	if err != nil {
+		g.voidUnpaidInvoice(ctx, inv.ID)
+		return CheckoutResult{}, err
+	}
+	res := CheckoutResult{
+		Route:             RouteCheckout,
+		PromptID:          purchaseID,
+		Kind:              KindInvoice,
+		BillingInvoiceID:  inv.ID,
+		BillingSessionRef: collected.SessionRef,
+		AmountMinor:       price.AmountMinor,
+		Currency:          price.Currency,
+	}
+	if collected.SessionRef == "" || collected.PageURL == "" {
+		// A priced purchase always has a payment to collect; an invoice
+		// billing reports settled already was not raised by this call.
+		res.Status = StatusFailed
+		res.Error = "billing returned no checkout page for the invoice"
+		if !collected.AlreadyComplete {
+			g.voidUnpaidInvoice(ctx, inv.ID)
+		}
+		return res, nil
+	}
+	res.Status = StatusRedirect
+	res.RedirectURL = collected.PageURL
+	return res, nil
+}
+
+// voidUnpaidInvoice cancels the invoice of a purchase whose checkout could
+// not be opened, so it does not stay owed in billing. Best effort: the
+// purchase id is never reused, and the payment history hides an unpaid
+// purchase invoice no checkout claimed.
+func (g *paymentGateway) voidUnpaidInvoice(ctx context.Context, invoiceID string) {
+	if invoiceID == "" || ctx.Err() != nil {
+		return
+	}
+	if err := g.opts.Invoices.VoidInvoice(ctx, invoiceID); err != nil {
+		util.Log(ctx).WithError(err).WithField("invoice_id", invoiceID).
+			Warn("billing: could not void the invoice of a purchase whose checkout failed")
+	}
+}
+
+// CardAlternativeParam / CardAlternativeRefParam are the query the web
+// app reads to start a card-in-USD checkout for one of the payer's pending
+// checkouts (checkout's hand-back uses the same names).
+const (
+	CardAlternativeParam    = "checkout_alternative"
+	CardAlternativeRefParam = "checkout_ref"
+)
+
+// cardAlternatives offers card in USD on a local-currency session where the
+// payer's country may pay that way, as a link back to the dashboard that
+// starts the USD checkout (the page shows it when it has no card itself).
+// Job posts are left out: their checkout needs the post, so the post page's
+// own "Pay by card in USD" option serves them.
+func (g *paymentGateway) cardAlternatives(req CheckoutRequest, price Price, checkoutID string) []HostedAlternative {
+	site := strings.TrimRight(strings.TrimSpace(g.opts.PublicSiteURL), "/")
+	if site == "" || price.Currency == CurrencyUSD || IsPostingProduct(req.Plan.ID) {
+		return nil
+	}
+	usd, err := PriceIn(req.Plan, req.Country, CurrencyUSD)
+	if err != nil {
+		return nil
+	}
+	q := url.Values{}
+	q.Set(CardAlternativeParam, "card")
+	q.Set(CardAlternativeRefParam, checkoutID)
+	return []HostedAlternative{{
+		MethodType: "card",
+		Label:      "Pay by card in USD (" + FormatPrice(usd.AmountMinor, usd.Currency) + ")",
+		URL:        site + "/dashboard/?" + q.Encode(),
+	}}
+}
+
+// payerTenancy is the tenancy a session is opened in: the configured
+// product partition, else the request claims' tenancy.
+func (g *paymentGateway) payerTenancy(ctx context.Context) (string, string) {
+	if g.opts.Partition.Validate() == nil {
+		return g.opts.Partition.GetTenantID(), g.opts.Partition.GetPartitionID()
+	}
+	if claims := security.ClaimsFromContext(ctx); claims != nil {
+		return strings.TrimSpace(claims.GetTenantID()), strings.TrimSpace(claims.GetPartitionID())
+	}
+	return "", ""
 }
 
 // successURL is the fixed return target after payment on the hosted checkout page.
@@ -299,11 +469,4 @@ func isOurReturnURL(u, success string) bool {
 	return strings.Contains(u, "billing=success") ||
 		strings.Contains(u, "/dashboard/?billing=") ||
 		strings.Contains(u, "/dashboard?billing=")
-}
-
-func formatPlanAmount(plan Plan) string {
-	// USDCents → major units with 2 decimal places.
-	major := plan.USDCents / 100
-	minor := plan.USDCents % 100
-	return strconv.FormatInt(int64(major), 10) + "." + fmt.Sprintf("%02d", minor)
 }

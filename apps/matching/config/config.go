@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"time"
 
 	fconfig "github.com/pitabwire/frame/v3/config"
@@ -241,6 +242,22 @@ type CandidatesConfig struct {
 	// The token must carry the internal role and this app's audience.
 	TalentServiceCallers string `env:"TALENT_SERVICE_CALLERS" envDefault:"service_ats"`
 
+	// Portfolio ("My work") photos live in PortfolioBucket — a dedicated
+	// private R2 bucket, never the CV archive — when it and the R2
+	// credentials are set, else in the platform files service, and are
+	// served only through signed URLs. Bucket lifecycle: private, no public
+	// access, no expiry rule (objects are deleted explicitly when a seeker or
+	// moderator removes a photo), abort incomplete multipart uploads.
+	// PortfolioURLSigningKey is the dedicated secret (>= 32 bytes) that
+	// signs photo URLs. Unset: the portfolio routes are off (the seeker tab
+	// stays hidden; Hire shows "not available yet"). Rotating it only
+	// invalidates outstanding photo URLs, which last 15 minutes anyway.
+	// PortfolioPhotoBaseURL is the public origin + gateway prefix the photo
+	// route is reachable at.
+	PortfolioBucket        string `env:"PORTFOLIO_BUCKET"          envDefault:""`
+	PortfolioURLSigningKey string `env:"PORTFOLIO_URL_SIGNING_KEY" envDefault:""`
+	PortfolioPhotoBaseURL  string `env:"PORTFOLIO_PHOTO_BASE_URL"  envDefault:"https://api.stawi.org/matching"`
+
 	// Billing / payments. BillingServiceURI points at the co-deployed
 	// service-payment + service-billing pod (set live to
 	// http://service-payment.finance.svc:80). When empty the billing
@@ -293,6 +310,9 @@ type CandidatesConfig struct {
 	// MessageTemplateATSInterviewProposed is created by this setup Job for
 	// the ATS app's "pick an interview time" email.
 	MessageTemplateATSInterviewProposed string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED" envDefault:"template.opportunities.ats.interview.proposed"`
+	// MessageTemplateATSApplicantNew is created by this setup Job for the
+	// ATS app's "new applicant" message to a free post's poster.
+	MessageTemplateATSApplicantNew string `env:"MESSAGE_TEMPLATE_ATS_APPLICANT_NEW" envDefault:"template.opportunities.ats.applicant.new"`
 	// BillingWebhookSecret is the HMAC-SHA256 key of the payment completion
 	// webhook: X-Payment-Signature = sha256=hex(HMAC(secret,
 	// "<X-Payment-Timestamp>.<raw body>")), timestamp within 5 minutes.
@@ -301,6 +321,31 @@ type CandidatesConfig struct {
 	// BillingReconcileBatch bounds how many pending checkouts one
 	// POST /_admin/billing/reconcile sweep examines.
 	BillingReconcileBatch int `env:"BILLING_RECONCILE_BATCH" envDefault:"200"`
+	// BillingRefundEventGrace is how long a full refund of a subscription
+	// payment, seen by the checkout refund watch, waits for billing's
+	// subscription.refunded event before the reconciler applies it itself
+	// (two of billing's daily refund checks plus a margin).
+	BillingRefundEventGrace time.Duration `env:"BILLING_REFUND_EVENT_GRACE" envDefault:"52h"`
+	// BillingSubscriptionsURI is service-billing (BillingService +
+	// CollectionService). When set, seeker plans are sold as monthly
+	// subscriptions kept in billing: checkout calls StartSubscription, the
+	// setup Job publishes the seeker plans as a billing catalog version, the
+	// reconciler reads subscriptions (GetSubscription) and refunds, and
+	// cancel stops the renewal. Empty keeps one-month pass checkout.
+	BillingSubscriptionsURI string `env:"BILLING_SUBSCRIPTIONS_URI" envDefault:""`
+	// BillingTenantID / BillingPartitionID name the Stawi CV partition the
+	// billing subscriptions, invoices and their checkout sessions live in
+	// (sent as X-Tenant-Id / X-Partition-Id). Empty falls back to
+	// NOTIFICATION_SENDER_TENANT_ID / NOTIFICATION_SENDER_PARTITION_ID (the
+	// same product partition). Required with BILLING_SUBSCRIPTIONS_URI.
+	BillingTenantID    string `env:"BILLING_TENANT_ID" envDefault:""`
+	BillingPartitionID string `env:"BILLING_PARTITION_ID" envDefault:""`
+	// BillingLifecycleQueueURI is the Frame queue service-billing publishes
+	// SubscriptionLifecycleEvents to for this product (an integration route
+	// or its default BILLING_SUBSCRIPTION_LIFECYCLE_TOPIC_URI). Empty
+	// disables the consumer; the reconciler still mirrors subscriptions.
+	BillingLifecycleQueueURI  string `env:"BILLING_LIFECYCLE_QUEUE_URI" envDefault:""`
+	BillingLifecycleQueueName string `env:"BILLING_LIFECYCLE_QUEUE_NAME" envDefault:"billing.subscription.lifecycle"`
 	// PublicSiteURL is the public site origin, the one place this service
 	// takes it from: checkout return and cancel URLs
 	// (…/dashboard/?billing=success), e-mail links and the pricing link.
@@ -322,4 +367,45 @@ type CandidatesConfig struct {
 	// ChatAgentEnabled must be true with a non-empty URI. There is no local
 	// MeChatHandler fallback — misconfig returns 503 on /me/chat.
 	ChatAgentEnabled bool `env:"CHAT_AGENT_ENABLED" envDefault:"false"`
+
+	// --- WhatsApp assistant (pkg/whatsappbot; docs/superpowers/specs/
+	// 2026-12-03-whatsapp-assistant-design.md). Off until the Stawi CV
+	// WhatsApp number is set up in service-notification.
+
+	// WhatsAppAssistantEnabled turns the conversation on: a subscriber on
+	// the WhatsApp rx route's queue (WhatsAppAssistantQueueURL).
+	WhatsAppAssistantEnabled bool `env:"WHATSAPP_ASSISTANT_ENABLED" envDefault:"false"`
+	// WhatsAppAssistantQueueURL is the rx route's queue service-notification
+	// publishes inbound WhatsApp messages to.
+	WhatsAppAssistantQueueURL string `env:"WHATSAPP_ASSISTANT_QUEUE_URL" envDefault:""`
+	// WhatsAppAssistantPartitionID, when set, is the Stawi CV partition;
+	// messages tagged with another partition are dropped.
+	WhatsAppAssistantPartitionID string `env:"WHATSAPP_ASSISTANT_PARTITION_ID" envDefault:""`
+	// WhatsAppAssistantSearchAPIURL is the api service the assistant's job
+	// search calls (GET /api/search), in-cluster.
+	WhatsAppAssistantSearchAPIURL string `env:"WHATSAPP_ASSISTANT_SEARCH_API_URL" envDefault:""`
+	// WhatsAppAssistantPostsEnabled offers "Post a job"; set it from the
+	// same value as ATS POSTS_ENABLED (and ATS post intake on).
+	WhatsAppAssistantPostsEnabled bool `env:"WHATSAPP_ASSISTANT_POSTS_ENABLED" envDefault:"false"`
+	// WhatsAppAssistantPostIntakeURL is the ATS post intake queue
+	// (ATS POSTS_INTAKE_QUEUE_URL) the assistant publishes drafts to.
+	WhatsAppAssistantPostIntakeURL string `env:"WHATSAPP_ASSISTANT_POST_INTAKE_URL" envDefault:""`
+	// WhatsAppAssistantSessionTTL ends an idle conversation.
+	WhatsAppAssistantSessionTTL time.Duration `env:"WHATSAPP_ASSISTANT_SESSION_TTL" envDefault:"30m"`
+	// WhatsAppAssistantWindowLimit / Window / DailyLimit rate-limit each
+	// sender.
+	WhatsAppAssistantWindowLimit int           `env:"WHATSAPP_ASSISTANT_WINDOW_LIMIT" envDefault:"20"`
+	WhatsAppAssistantWindow      time.Duration `env:"WHATSAPP_ASSISTANT_WINDOW" envDefault:"10m"`
+	WhatsAppAssistantDailyLimit  int           `env:"WHATSAPP_ASSISTANT_DAILY_LIMIT" envDefault:"150"`
+}
+
+// BillingPartition is the partition billing subscriptions live in:
+// BILLING_TENANT_ID / BILLING_PARTITION_ID, else the notification sender
+// partition (the Stawi CV product partition).
+func (c *CandidatesConfig) BillingPartition() (tenantID, partitionID string) {
+	tenantID, partitionID = strings.TrimSpace(c.BillingTenantID), strings.TrimSpace(c.BillingPartitionID)
+	if tenantID == "" && partitionID == "" {
+		return strings.TrimSpace(c.NotificationSenderTenantID), strings.TrimSpace(c.NotificationSenderPartitionID)
+	}
+	return tenantID, partitionID
 }

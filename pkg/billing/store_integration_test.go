@@ -398,3 +398,247 @@ func TestStore_ListByCandidateMatchesEveryKey(t *testing.T) {
 		require.NotEqual(t, "other", c.PromptID)
 	}
 }
+
+func TestStore_LatestPendingSubscription(t *testing.T) {
+	s, db, ctx := setupStoreDB(t)
+	sub := func(prompt, cand, plan string) billing.Checkout {
+		return billing.Checkout{PromptID: prompt, CandidateID: cand, PlanID: plan, Status: billing.StatusPending,
+			Kind: billing.KindSubscription, RedirectURL: "https://pay/" + prompt, BillingSubscriptionID: "sub_" + prompt,
+			BillingInvoiceID: "inv_" + prompt}
+	}
+	require.NoError(t, s.Create(ctx, sub("old", "c", "starter")))
+	require.NoError(t, s.Create(ctx, sub("new", "c", "starter")))
+	require.NoError(t, s.Create(ctx, sub("managed", "c", "managed")))
+	require.NoError(t, s.Create(ctx, sub("other", "c2", "starter")))
+	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "pass", CandidateID: "c3", PlanID: "starter",
+		Status: billing.StatusPending, RedirectURL: "https://pay/pass"}))
+	_, err := db.ExecContext(ctx, `UPDATE candidate_checkouts SET created_at = now() - interval '1 minute' WHERE prompt_id = 'old'`)
+	require.NoError(t, err)
+
+	since := time.Now().Add(-billing.PendingReuseWindow)
+	got, ok, err := s.LatestPendingSubscription(ctx, "c", "starter", since)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "new", got.PromptID, "newest open checkout of the plan")
+	require.Equal(t, "https://pay/new", got.RedirectURL)
+	require.Equal(t, "sub_new", got.BillingSubscriptionID)
+	require.Equal(t, "inv_new", got.BillingInvoiceID)
+
+	_, ok, err = s.LatestPendingSubscription(ctx, "c3", "starter", since)
+	require.NoError(t, err)
+	require.False(t, ok, "a pass checkout is not a subscription checkout")
+
+	// Paid or failed checkouts and ones older than the window are not reused.
+	for _, p := range []string{"new", "old"} {
+		_, _, err = s.ResolveStatus(ctx, p, billing.StatusFailed, "", "expired")
+		require.NoError(t, err)
+	}
+	_, ok, err = s.LatestPendingSubscription(ctx, "c", "starter", since)
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	_, err = db.ExecContext(ctx, `UPDATE candidate_checkouts SET created_at = now() - interval '1 hour' WHERE prompt_id = 'other'`)
+	require.NoError(t, err)
+	_, ok, err = s.LatestPendingSubscription(ctx, "c2", "starter", since)
+	require.NoError(t, err)
+	require.False(t, ok, "past the session lifetime")
+}
+
+func TestStore_CountDuplicateSubscriptionsUnrefunded(t *testing.T) {
+	s, db, ctx := setupStoreDB(t)
+	for _, p := range []string{"d1", "d2"} {
+		paidCheckout(t, s, ctx, p, "c", "starter")
+		require.NoError(t, s.MarkActivated(ctx, p, billing.OutcomeDuplicateSubscription))
+	}
+	n, err := s.CountDuplicateSubscriptionsUnrefunded(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+
+	_, err = db.ExecContext(ctx, `UPDATE candidate_checkouts SET refund_applied_at = now() WHERE prompt_id = 'd1'`)
+	require.NoError(t, err)
+	n, err = s.CountDuplicateSubscriptionsUnrefunded(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n, "refunded duplicates are settled")
+}
+
+// A refund is recorded on a paid checkout only, once.
+func TestStore_MarkRefunded(t *testing.T) {
+	s, ctx := setupStore(t)
+	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "r1", CandidateID: "c", PlanID: "post_14d", Status: billing.StatusPending}))
+
+	_, _, err := s.MarkRefunded(ctx, "r1")
+	require.ErrorIs(t, err, billing.ErrNotRefundable, "a pending checkout was not paid")
+	_, _, err = s.MarkRefunded(ctx, "missing")
+	require.ErrorIs(t, err, billing.ErrNotFound)
+
+	_, _, err = s.ResolveStatus(ctx, "r1", billing.StatusPaid, "", "")
+	require.NoError(t, err)
+	row, changed, err := s.MarkRefunded(ctx, "r1")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, billing.StatusRefunded, row.Status)
+	_, changed, err = s.MarkRefunded(ctx, "r1")
+	require.NoError(t, err)
+	require.False(t, changed, "already refunded")
+
+	// A refunded checkout is never paid again by a late notification.
+	_, changed, err = s.ResolveStatus(ctx, "r1", billing.StatusPaid, "", "")
+	require.NoError(t, err)
+	require.False(t, changed)
+	_, claimed, err := s.ClaimActivation(ctx, "r1")
+	require.NoError(t, err)
+	require.False(t, claimed, "nothing is granted for a refunded checkout")
+}
+
+// A refund is not recorded while an activation holds a live claim; once
+// recorded no activation can claim it, and it is swept until applied.
+func TestStore_RefundLifecycle(t *testing.T) {
+	s, ctx := setupStore(t)
+	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "rl1", CandidateID: "c", PlanID: "post_14d", Status: billing.StatusPending}))
+	_, _, err := s.ResolveStatus(ctx, "rl1", billing.StatusPaid, "", "")
+	require.NoError(t, err)
+	_, ok, err := s.ClaimActivation(ctx, "rl1")
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	_, _, err = s.MarkRefunded(ctx, "rl1")
+	require.ErrorIs(t, err, billing.ErrActivationRunning)
+	require.ErrorIs(t, s.MarkRefundApplied(ctx, "rl1"), billing.ErrNotFound, "not refunded yet")
+
+	require.NoError(t, s.MarkActivated(ctx, "rl1", billing.OutcomeApplied))
+	_, changed, err := s.MarkRefunded(ctx, "rl1")
+	require.NoError(t, err)
+	require.True(t, changed)
+
+	since := time.Now().Add(-time.Hour)
+	rows, err := s.ListRefundSweep(ctx, since, 50)
+	require.NoError(t, err)
+	require.Contains(t, promptIDs(rows), "rl1", "refunded, not applied: swept")
+	require.Equal(t, billing.StatusRefunded, rows[0].Status, "unapplied refunds come first")
+
+	require.NoError(t, s.MarkRefundApplied(ctx, "rl1"))
+	require.NoError(t, s.MarkRefundApplied(ctx, "rl1"), "idempotent")
+	row, err := s.GetByPromptID(ctx, "rl1")
+	require.NoError(t, err)
+	require.NotNil(t, row.RefundAppliedAt)
+	rows, err = s.ListRefundSweep(ctx, since, 50)
+	require.NoError(t, err)
+	require.NotContains(t, promptIDs(rows), "rl1")
+}
+
+// Paid checkouts in the window are swept newest first; a partial refund is
+// noted once per amount.
+func TestStore_RefundSweepAndPartialNotes(t *testing.T) {
+	s, ctx := setupStore(t)
+	for _, id := range []string{"ps1", "ps2"} {
+		require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: id, CandidateID: "c", PlanID: "post_14d", Status: billing.StatusPending}))
+		_, _, err := s.ResolveStatus(ctx, id, billing.StatusPaid, "", "")
+		require.NoError(t, err)
+	}
+	rows, err := s.ListRefundSweep(ctx, time.Now().Add(-time.Hour), 50)
+	require.NoError(t, err)
+	ids := promptIDs(rows)
+	require.Contains(t, ids, "ps1")
+	require.Contains(t, ids, "ps2")
+	rows, err = s.ListRefundSweep(ctx, time.Now().Add(time.Hour), 50)
+	require.NoError(t, err)
+	require.NotContains(t, promptIDs(rows), "ps1", "outside the window")
+
+	first, err := s.NotePartialRefund(ctx, "ps1", "2.00 USD")
+	require.NoError(t, err)
+	require.True(t, first)
+	first, err = s.NotePartialRefund(ctx, "ps1", "2.00 USD")
+	require.NoError(t, err)
+	require.False(t, first)
+	first, err = s.NotePartialRefund(ctx, "ps1", "3.00 USD")
+	require.NoError(t, err)
+	require.True(t, first)
+}
+
+func promptIDs(rows []billing.Checkout) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.PromptID
+	}
+	return out
+}
+
+// An invoiced purchase keeps billing's invoice and session on its row, and
+// every read (lookups, sweeps) returns them.
+func TestStore_InvoicedPurchaseRoundTripsBillingRefs(t *testing.T) {
+	s, ctx := setupStore(t)
+	c := billing.Checkout{
+		PromptID: "chk_inv_1", CandidateID: "cand_inv", PlanID: string(billing.ProductATSReport),
+		Status: billing.StatusPending, AmountCents: 26050, Currency: "KES",
+		Kind: billing.KindInvoice, BillingInvoiceID: "inv_1", BillingSessionRef: "sess_1",
+	}
+	require.NoError(t, s.Create(ctx, c))
+
+	got, err := s.GetByPromptID(ctx, "chk_inv_1")
+	require.NoError(t, err)
+	require.Equal(t, billing.KindInvoice, got.Kind)
+	require.Equal(t, "inv_1", got.BillingInvoiceID)
+	require.Equal(t, "sess_1", got.BillingSessionRef)
+	require.Equal(t, "sess_1", got.SessionRef())
+
+	pending, err := s.ListPending(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, "sess_1", pending[0].SessionRef(), "the reconciler polls billing's session")
+
+	paid, changed, err := s.ResolveStatus(ctx, "chk_inv_1", billing.StatusPaid, "", "")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "sess_1", paid.BillingSessionRef)
+
+	sweep, err := s.ListRefundSweep(ctx, time.Now().Add(-time.Hour), 10)
+	require.NoError(t, err)
+	require.Len(t, sweep, 1)
+	require.Equal(t, "sess_1", sweep[0].SessionRef(), "refund checks read billing's session")
+
+	byCand, err := s.ListByCandidate(ctx, []string{"cand_inv"}, 10)
+	require.NoError(t, err)
+	require.Len(t, byCand, 1)
+	require.Equal(t, "inv_1", byCand[0].BillingInvoiceID)
+}
+
+// A payment notification may name billing's checkout session of an
+// invoiced purchase instead of the purchase id: it resolves the purchase,
+// activates it once under the purchase id, and never stores the session's
+// payment prompt as a subscription id.
+func TestActivator_InvoicedPurchaseResolvesBySessionRef(t *testing.T) {
+	s, ctx := setupStore(t)
+	require.NoError(t, s.Create(ctx, billing.Checkout{
+		PromptID: "chk_inv_wh", CandidateID: "cand_wh", PlanID: string(billing.ProductATSReport),
+		Status: billing.StatusRedirect, AmountCents: 500, Currency: "USD",
+		Kind: billing.KindInvoice, BillingInvoiceID: "inv_wh", BillingSessionRef: "sess_wh",
+	}))
+	require.Error(t, s.Create(ctx, billing.Checkout{
+		PromptID: "chk_inv_dup", CandidateID: "cand_wh", PlanID: string(billing.ProductATSReport),
+		Kind: billing.KindInvoice, BillingSessionRef: "sess_wh",
+	}), "one billing session pays one purchase")
+	// An unrelated pending row with no session ref must never match an empty ref.
+	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "chk_other", CandidateID: "c2", PlanID: "pro"}))
+
+	col := &fakeCollection{confirm: billing.ConfirmPaymentResult{Paid: true, InvoiceID: "inv_wh", InvoiceState: "PAID"}}
+	ful := &atomicFulfiller{}
+	act := billing.NewActivator(s, noSubs{}).WithOneTimeFulfiller(ful).WithInvoices(col)
+
+	require.NoError(t, act.Activate(ctx, "sess_wh", billing.StatusPaid, "pr_payment_1", ""))
+	require.NoError(t, act.Activate(ctx, "chk_inv_wh", billing.StatusPaid, "pr_payment_1", ""), "a replay by purchase id changes nothing")
+
+	got, err := s.GetByPromptID(ctx, "chk_inv_wh")
+	require.NoError(t, err)
+	require.Equal(t, billing.StatusPaid, got.Status)
+	require.NotNil(t, got.ActivatedAt, "the claim is recorded under the purchase id")
+	require.Empty(t, got.SubscriptionID, "a session's payment prompt is not a subscription")
+	require.EqualValues(t, 1, ful.calls.Load())
+	require.Equal(t, []string{"sess_wh"}, col.confirms, "billing settles its own session")
+
+	other, err := s.GetByPromptID(ctx, "chk_other")
+	require.NoError(t, err)
+	require.Equal(t, billing.StatusPending, other.Status)
+
+	_, _, err = s.ResolveStatus(ctx, "", billing.StatusPaid, "", "")
+	require.ErrorIs(t, err, billing.ErrNotFound, "an empty ref matches no row")
+}

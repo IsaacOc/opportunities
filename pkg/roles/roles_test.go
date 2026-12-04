@@ -23,6 +23,10 @@ func TestQueryVariants_SwahiliAndEnglishNames(t *testing.T) {
 		{"house help", []string{"housegirl", "nanny"}},
 		{"shamba", []string{"farm worker", "farm hand"}},
 		{"vibarua", []string{"casual worker", "kibarua"}},
+		{"polisi", []string{"police officer", "police constable"}},
+		{"baharia", []string{"seafarer", "seaman"}},
+		{"rubani", []string{"pilot"}},
+		{"mwanajeshi", []string{"soldier"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.q, func(t *testing.T) {
@@ -69,4 +73,25 @@ func TestAlternatives_SplitTheNameFromTheRest(t *testing.T) {
 	require.Contains(t, Alternatives("askari", 20), Alternative{Name: "security guard", Text: "security guard"})
 	require.Contains(t, Alternatives("yaya", 20), Alternative{Name: "house help", Text: "house help", Unless: []string{"in-house"}})
 	require.Contains(t, Alternatives("yaya", 20), Alternative{Name: "nanny", Text: "nanny"}, "only the name the words confuse is ruled out")
+}
+
+func TestCanonical(t *testing.T) {
+	cases := map[string]string{
+		"mpishi":                   "Cook",
+		"Askari":                   "Security guard",
+		"  Mfanyakazi wa nyumbani": "House help",
+		"salonist":                 "Hairdresser",
+		"Shamba boy":               "Farm worker",
+	}
+	for in, want := range cases {
+		got, ok := Canonical(in)
+		if !ok || got != want {
+			t.Errorf("Canonical(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"", "head chef", "software developer"} {
+		if got, ok := Canonical(in); ok {
+			t.Errorf("Canonical(%q) = %q; want none", in, got)
+		}
+	}
 }

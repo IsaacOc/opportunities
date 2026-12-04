@@ -1,0 +1,455 @@
+import { describe, expect, it } from 'vitest';
+import { RpcError, toPost, type PostingConfig } from '@/api/posts';
+import {
+  contactLeak,
+  daysLeft,
+  displayState,
+  emptyForm,
+  expiryLabel,
+  formFromPost,
+  leakWarning,
+  mapServerError,
+  newIdempotencyKey,
+  applicantsHref,
+  costLabel,
+  costNote,
+  costOf,
+  formatUsd,
+  isPaid,
+  needsVerification,
+  packPrices,
+  priceText,
+  takeParam,
+  usdCardText,
+  toPostInput,
+  validate,
+  type PostForm,
+} from '../form';
+
+const PRICES = [
+  {
+    productId: 'post_7d',
+    days: 7,
+    posts: 1,
+    usdCents: 500,
+    discountPercent: 0,
+    amountMinor: 0,
+    currency: '',
+    display: '',
+  },
+  {
+    productId: 'post_14d',
+    days: 14,
+    posts: 1,
+    usdCents: 800,
+    discountPercent: 0,
+    amountMinor: 0,
+    currency: '',
+    display: '',
+  },
+  {
+    productId: 'post_30d',
+    days: 30,
+    posts: 1,
+    usdCents: 1200,
+    discountPercent: 0,
+    amountMinor: 0,
+    currency: '',
+    display: '',
+  },
+  {
+    productId: 'post_14d_x5',
+    days: 14,
+    posts: 5,
+    usdCents: 3400,
+    discountPercent: 15,
+    amountMinor: 0,
+    currency: '',
+    display: '',
+  },
+  {
+    productId: 'post_7d_x10',
+    days: 7,
+    posts: 10,
+    usdCents: 3750,
+    discountPercent: 25,
+    amountMinor: 0,
+    currency: '',
+    display: '',
+  },
+];
+
+const CONFIG: PostingConfig = {
+  enabled: true,
+  blocker: '',
+  workspaceId: '',
+  durationDays: [7, 14, 30],
+  defaultDurationDays: 7,
+  postsPerDay: 3,
+  openPostsMax: 10,
+  descriptionMin: 20,
+  descriptionMax: 1000,
+  freePostAvailable: true,
+  freePostDays: 7,
+  prices: PRICES,
+  credits: [],
+  currency: 'USD',
+  usdCard: false,
+};
+const NOW = new Date('2026-12-02T10:00:00');
+
+function filled(over: Partial<PostForm> = {}): PostForm {
+  return {
+    ...emptyForm(CONFIG),
+    occupation: 'House help',
+    town: 'Kisumu',
+    description: 'Cooking, cleaning and caring for two children, Monday to Saturday.',
+    ...over,
+  };
+}
+
+describe('emptyForm', () => {
+  it('prefills Kenya, asap and the default run, and has no contact fields', () => {
+    const f = emptyForm(CONFIG);
+    expect(Object.keys(f).filter((k) => /contact|phone/i.test(k))).toEqual([]);
+    expect(f).toMatchObject({
+      country: 'KE',
+      startMode: 'asap',
+      durationDays: 7,
+      payPeriod: 'month',
+    });
+  });
+});
+
+describe('validate', () => {
+  it('passes a complete household post', () => {
+    expect(validate(filled(), CONFIG, NOW)).toEqual({});
+  });
+
+  it('names every missing required field', () => {
+    const e = validate(emptyForm(CONFIG), CONFIG, NOW);
+    expect(Object.keys(e).sort()).toEqual(['description', 'job', 'town']);
+  });
+
+  it('accepts a typed job instead of a pick, within 80 letters', () => {
+    expect(validate(filled({ occupation: '', otherJob: 'Gardener' }), CONFIG, NOW)).toEqual({});
+    expect(validate(filled({ occupation: '', otherJob: 'x'.repeat(81) }), CONFIG, NOW).job).toMatch(
+      /80/
+    );
+  });
+
+  it('bounds the description by the server config', () => {
+    expect(validate(filled({ description: 'too short' }), CONFIG, NOW).description).toMatch(/20/);
+    expect(validate(filled({ description: 'a'.repeat(1001) }), CONFIG, NOW).description).toMatch(
+      /1000/
+    );
+    const tight = { ...CONFIG, descriptionMin: 5 };
+    expect(validate(filled({ description: 'Cook!' }), tight, NOW).description).toBeUndefined();
+  });
+
+  it('checks pay: whole numbers, min ≤ max, both optional', () => {
+    expect(validate(filled({ payMin: '', payMax: '' }), CONFIG, NOW).pay).toBeUndefined();
+    expect(validate(filled({ payMin: '8,000', payMax: '10000' }), CONFIG, NOW).pay).toBeUndefined();
+    expect(validate(filled({ payMin: '8.5' }), CONFIG, NOW).pay).toMatch(/whole/);
+    expect(validate(filled({ payMin: '12000', payMax: '10000' }), CONFIG, NOW).pay).toMatch(
+      /more than/
+    );
+    expect(validate(filled({ payMin: '500', payPeriod: '' }), CONFIG, NOW).pay).toMatch(/often/);
+  });
+
+  it('wants a start date from today to 90 days out when "on a date"', () => {
+    const at = (d: string) => validate(filled({ startMode: 'date', startDate: d }), CONFIG, NOW);
+    expect(at('2026-12-02').startDate).toBeUndefined();
+    expect(at('2027-03-02').startDate).toBeUndefined();
+    expect(at('2026-12-01').startDate).toBeTruthy();
+    expect(at('2027-03-03').startDate).toBeTruthy();
+    expect(at('').startDate).toBeTruthy();
+    // "As soon as possible" ignores a leftover date.
+    expect(validate(filled({ startMode: 'asap', startDate: 'x' }), CONFIG, NOW)).toEqual({});
+  });
+
+  it('caps the business name', () => {
+    expect(
+      validate(filled({ businessName: 'b'.repeat(101) }), CONFIG, NOW).businessName
+    ).toBeTruthy();
+  });
+
+  it('does not block on contact details in the text (the server decides), but warns', () => {
+    const f = filled({ description: 'Good cook needed. Call me on 0712 345 678 any time.' });
+    expect(validate(f, CONFIG, NOW)).toEqual({});
+    expect(leakWarning(f)).toMatch(/Remove phone numbers/);
+    expect(leakWarning(filled())).toBe('');
+  });
+});
+
+describe('contactLeak', () => {
+  it.each([
+    ['call 0712345678', 'phone'],
+    ['+254 712 345 678', 'phone'],
+    ['07-12-34-56-78', 'phone'],
+    ['mail jane@example.com', 'email'],
+    ['see https://x.example', 'url'],
+    ['www.jobs.co.ke', 'url'],
+    ['apply at mysalon.co.ke', 'url'],
+    ['wa.me/254712345678', 'url'],
+  ])('%s → %s', (text, kind) => {
+    expect(contactLeak(text)).toBe(kind);
+  });
+
+  it.each([
+    'Pay KES 8,000 to 10,000 a month',
+    'Start 2026-12-05, 6 days a week',
+    'Two children aged 3 and 5. Off on Sunday.',
+    'Kazi ya nyumbani, Kisumu.',
+    'KES 8000-10000 per month',
+  ])('no false alarm: %s', (text) => {
+    expect(contactLeak(text)).toBeNull();
+  });
+});
+
+describe('toPostInput', () => {
+  it('sends the pick, trimmed text, pay only when given, and "" for asap', () => {
+    expect(
+      toPostInput(filled({ town: ' Kisumu ', payMin: '8,000', payMax: '10000', durationDays: 30 }))
+    ).toEqual({
+      occupation: 'House help',
+      description: 'Cooking, cleaning and caring for two children, Monday to Saturday.',
+      town: 'Kisumu',
+      country: 'KE',
+      pay: { min: 8000, max: 10000, period: 'month' },
+      start_date: '',
+      business_name: '',
+    });
+    expect(toPostInput(filled()).pay).toBeUndefined();
+    expect(toPostInput(filled({ startMode: 'date', startDate: '2026-12-09' })).start_date).toBe(
+      '2026-12-09'
+    );
+    expect(toPostInput(filled({ occupation: '', otherJob: ' Welder ' })).occupation).toBe('Welder');
+  });
+});
+
+describe('formFromPost', () => {
+  it('round-trips a stored post into the edit form', () => {
+    const post = toPost({
+      id: 'p1',
+      occupation: 'Cook',
+      description: 'Cook for a family of five, lunch and dinner.',
+      town: 'Nakuru',
+      country: 'KE',
+      pay: { min: '9000', max: '12000', currency: 'KES', period: 'month' },
+      startDate: '2026-12-10',
+      businessName: 'Mama Njeri Hotel',
+    });
+    const f = formFromPost(post, CONFIG);
+    expect(f).toMatchObject({
+      occupation: 'Cook',
+      otherJob: '',
+      payMin: '9000',
+      payMax: '12000',
+      startMode: 'date',
+      startDate: '2026-12-10',
+      businessName: 'Mama Njeri Hotel',
+    });
+    expect(toPostInput(f)).toMatchObject({ occupation: 'Cook', business_name: 'Mama Njeri Hotel' });
+  });
+
+  it('puts an unknown occupation under "Another job"', () => {
+    const f = formFromPost(toPost({ occupation: 'Beekeeper' }), CONFIG);
+    expect(f.occupation).toBe('');
+    expect(f.otherJob).toBe('Beekeeper');
+  });
+});
+
+describe('mapServerError', () => {
+  const m = (code: ConstructorParameters<typeof RpcError>[0], msg = '') =>
+    mapServerError(new RpcError(code, msg));
+
+  it('puts field problems on the field', () => {
+    expect(
+      m('invalid_argument', 'description must not contain phone numbers, emails or URLs')
+    ).toEqual({
+      field: 'description',
+      message: expect.stringMatching(/Remove phone numbers/),
+    });
+    expect(m('invalid_argument', 'start_date must be within 90 days').field).toBe('startDate');
+    expect(m('invalid_argument', 'pay min must not exceed max').field).toBe('pay');
+    expect(m('invalid_argument', 'town is required').field).toBe('town');
+    expect(m('permission_denied', 'verify an email or phone first')).toEqual({
+      message: expect.stringMatching(/Confirm your email address or phone number/),
+    });
+  });
+
+  it('explains limits, switched-off posting and network trouble', () => {
+    expect(m('resource_exhausted', 'you can post 3 jobs per 24 hours').message).toMatch(/tomorrow/);
+    expect(m('failed_precondition').message).toMatch(/not available/);
+    expect(m('unavailable').message).toMatch(/connection/);
+    expect(m('unauthenticated').message).toMatch(/Sign in again/);
+    expect(m('internal').field).toBeUndefined();
+  });
+});
+
+describe('displayState', () => {
+  const post = (status: string) => toPost({ id: 'p', status });
+  it('prefers the ATS for closed/expired, the catalog otherwise, "in review" when unknown', () => {
+    expect(displayState(post('closed'), 'live')).toBe('closed');
+    expect(displayState(post('expired'), 'live')).toBe('expired');
+    expect(displayState(post('open'), 'live')).toBe('live');
+    expect(displayState(post('open'), 'removed')).toBe('removed');
+    expect(displayState(post('open'), 'pending')).toBe('in_review');
+    expect(displayState(post('open'), undefined)).toBe('in_review');
+    // Not on the board: the ATS says so, whatever the catalog has.
+    expect(displayState(post('awaiting_payment'), undefined)).toBe('awaiting_payment');
+    expect(displayState(post('refunded'), 'live')).toBe('refunded');
+  });
+});
+
+describe('labels', () => {
+  const now = Date.parse('2026-12-02T10:00:00Z');
+  it('counts days left in words', () => {
+    expect(daysLeft('2026-12-23T10:00:00Z', now)).toBe(21);
+    expect(daysLeft('nope', now)).toBeNull();
+    expect(expiryLabel(toPost({ status: 'open', expiresAt: '2026-12-23T10:00:00Z' }), now)).toBe(
+      'Ends in 21 days'
+    );
+    expect(expiryLabel(toPost({ status: 'open', expiresAt: '2026-12-03T09:00:00Z' }), now)).toBe(
+      'Ends tomorrow'
+    );
+    expect(
+      expiryLabel(toPost({ status: 'expired', expiresAt: '2026-11-20T10:00:00Z' }), now)
+    ).toMatch(/^Ended 20 Nov/);
+  });
+
+  it("links a post's applicants in its personal Hire workspace", () => {
+    expect(applicantsHref({ id: 'job 1', workspaceId: 'ws/me' })).toBe(
+      '/ats/pipeline/?job=job%201&workspace=ws%2Fme'
+    );
+    // Before the backend names the workspace there is nowhere to go.
+    expect(applicantsHref({ id: 'job1', workspaceId: '' })).toBe('');
+  });
+
+  it('reads both blocker names as "verify an email or phone first"', () => {
+    expect(needsVerification({ blocker: 'verification_required' })).toBe(true);
+    expect(needsVerification({ blocker: 'phone_required' })).toBe(true);
+    expect(needsVerification({ blocker: '' })).toBe(false);
+  });
+
+  it('makes a fresh idempotency key each time', () => {
+    expect(newIdempotencyKey()).not.toBe(newIdempotencyKey());
+  });
+});
+
+describe('paying for posts', () => {
+  it('formats US cents', () => {
+    expect(formatUsd(500)).toBe('US$5');
+    expect(formatUsd(2125)).toBe('US$21.25');
+    expect(formatUsd(3750)).toBe('US$37.50');
+  });
+
+  it('prices a new post: free first (7 days only), then a paid post of that length, then money', () => {
+    expect(costOf(CONFIG, 7, { newPost: true })).toEqual({ kind: 'free' });
+    expect(costOf(CONFIG, 14, { newPost: true })).toEqual({
+      kind: 'price',
+      price: 'US$8',
+      usdCard: '',
+    });
+    const used = { ...CONFIG, freePostAvailable: false, credits: [{ days: 30, count: 2 }] };
+    expect(costOf(used, 7, { newPost: true })).toEqual({
+      kind: 'price',
+      price: 'US$5',
+      usdCard: '',
+    });
+    expect(costOf(used, 30, { newPost: true })).toEqual({ kind: 'credit', left: 2 });
+    // More days are never the free post.
+    expect(costOf(CONFIG, 7, { newPost: false })).toEqual({
+      kind: 'price',
+      price: 'US$5',
+      usdCard: '',
+    });
+    expect(costOf({ ...CONFIG, prices: [] }, 14, { newPost: true })).toEqual({ kind: 'unknown' });
+  });
+
+  it('prices in the local currency with a USD card option where offered (Kenya)', () => {
+    const kenya: PostingConfig = {
+      ...CONFIG,
+      freePostAvailable: false,
+      currency: 'KES',
+      usdCard: true,
+      prices: PRICES.map((p) =>
+        p.productId === 'post_14d'
+          ? { ...p, amountMinor: 105000, currency: 'KES', display: 'KES 1,050' }
+          : p.productId === 'post_7d'
+            ? { ...p, amountMinor: 65000, currency: 'KES', display: '' }
+            : p
+      ),
+    };
+    expect(costOf(kenya, 14, { newPost: true })).toEqual({
+      kind: 'price',
+      price: 'KES 1,050',
+      usdCard: 'US$8',
+    });
+    // No display from the server: formatted from amount_minor, whole units without decimals.
+    expect(costOf(kenya, 7, { newPost: false })).toEqual({
+      kind: 'price',
+      price: 'KES 650',
+      usdCard: 'US$5',
+    });
+    // Nigeria: local price, card in NGN, no USD option.
+    const nigeria = { ...kenya, currency: 'NGN', usdCard: false };
+    expect(costOf(nigeria, 14, { newPost: true })).toMatchObject({ usdCard: '' });
+  });
+
+  it('shows the local price, falling back to US$ (priceText, usdCardText)', () => {
+    const p = PRICES[1]!;
+    expect(priceText(p)).toBe('US$8');
+    expect(priceText({ ...p, amountMinor: 3700000, currency: 'UGX' })).toBe('UGX 37,000');
+    expect(priceText({ ...p, display: 'GHS 120' })).toBe('GHS 120');
+    expect(usdCardText({ usdCard: true }, { currency: 'KES', usdCents: 800 })).toBe('US$8');
+    expect(usdCardText({ usdCard: true }, { currency: 'USD', usdCents: 800 })).toBe('');
+    expect(usdCardText({ usdCard: false }, { currency: 'KES', usdCents: 800 })).toBe('');
+  });
+
+  it('labels each choice in plain words', () => {
+    expect(costLabel({ kind: 'free' })).toBe('Free');
+    expect(costLabel({ kind: 'credit', left: 1 })).toBe('Uses 1 of your paid posts');
+    expect(costLabel({ kind: 'price', price: 'US$12', usdCard: '' })).toBe('US$12');
+    expect(costLabel({ kind: 'unknown' })).toBe('');
+    expect(costNote({ kind: 'price', price: 'US$8', usdCard: '' }, 14)).toMatch(/US\$8 once/);
+    expect(costNote({ kind: 'free' }, 7)).toMatch(/free for 7 days/);
+    expect(isPaid({ kind: 'price', price: 'US$1', usdCard: '' })).toBe(true);
+    expect(isPaid({ kind: 'credit', left: 1 })).toBe(false);
+  });
+
+  it('lists only packs', () => {
+    expect(packPrices(CONFIG).map((p) => p.productId)).toEqual(['post_14d_x5', 'post_7d_x10']);
+  });
+
+  it('says paid posts are off only for a paid action the server answered', () => {
+    const off = new RpcError('unavailable', 'ats: a dependent service is unavailable', 503, true);
+    expect(mapServerError(off, { paid: true }).message).toBe(
+      'Paid posts are not available yet. Your first post is free.'
+    );
+    expect(mapServerError(off).message).toMatch(/could not reach/);
+    // No answer at all is the network, paid or not.
+    expect(mapServerError(new RpcError('unavailable', 'x'), { paid: true }).message).toMatch(
+      /could not reach/
+    );
+  });
+
+  it('shows no end date for a post waiting on payment', () => {
+    expect(
+      expiryLabel(toPost({ status: 'awaiting_payment', expiresAt: '2026-12-23T10:00:00Z' }))
+    ).toBe('');
+  });
+
+  it('takes a parameter out of the address bar, keeping the rest', () => {
+    const replaceState = (_s: unknown, _t: string, url: string) => calls.push(url);
+    const calls: string[] = [];
+    const hist = { state: null, replaceState } as unknown as History;
+    expect(
+      takeParam('payment', { href: 'https://x.test/post-job/?payment=pay_1&a=b#mine' }, hist)
+    ).toBe('pay_1');
+    expect(calls).toEqual(['/post-job/?a=b#mine']);
+    expect(takeParam('payment', { href: 'https://x.test/post-job/' }, hist)).toBeNull();
+    expect(takeParam('extend', { href: 'https://x.test/?extend=%3Cscript%3E' }, hist)).toBeNull();
+  });
+});

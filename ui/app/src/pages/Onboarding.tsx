@@ -40,6 +40,9 @@ import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { FREE_TIER } from '@design/brand';
 import { WhatsAppInvite } from '@/components/whatsapp/WhatsAppJoin';
+import { paymentMethodsSentence } from '@/utils/paymentMethods';
+import { productPriceFrom, useBillingPlans } from '@/utils/localPrice';
+import { UsdCardOption } from '@/components/billing/UsdCardOption';
 
 type Phase = 'profile' | 'chat' | 'plan';
 
@@ -120,6 +123,7 @@ export default function Onboarding() {
   const [fields, setFields] = useState<OnboardingChatFields>({});
   const [messages, setMessages] = useState<OnboardingChatMessage[]>([]);
   const [plan, setPlan] = useState<PlanId>(readPlanFromQuery);
+  const billingPlans = useBillingPlans();
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -349,15 +353,18 @@ export default function Onboarding() {
     }
   }
 
-  /** Explicit confirm: save the profile, then open hosted checkout for the selected plan. */
-  async function confirmPayment() {
+  /**
+   * Explicit confirm: save the profile, then open hosted checkout for the
+   * selected plan (currency "USD": by card in USD where offered).
+   */
+  async function confirmPayment(currency?: string) {
     if (submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
       await persistProfile(bumpWizardStep(3), plan);
       try {
-        await startCheckoutAndNavigate({ plan_id: plan });
+        await startCheckoutAndNavigate({ plan_id: plan, currency });
       } catch (e) {
         throw new Error(
           `We couldn't start checkout (${errorText(e, 'network error')}). You have not been charged.`
@@ -549,6 +556,7 @@ export default function Onboarding() {
 
   // ── Step 2: choose free or a plan, then confirm ─────────────────────────
   const selectedPlan = planById(plan);
+  const selectedPrice = productPriceFrom(billingPlans, plan);
   return (
     <div className="container-narrow py-8 sm:py-14" data-user-stage={userCtx.stage}>
       <div className="mx-auto flex max-w-xl flex-col gap-6">
@@ -618,10 +626,8 @@ export default function Onboarding() {
                   <span className="flex items-baseline justify-between gap-2">
                     <span className="text-lg font-bold text-main">{p.name}</span>
                     <span className="shrink-0 text-right font-bold text-main">
-                      US${p.price}
-                      <span className="block text-xs font-medium text-secondary">
-                        one-month pass
-                      </span>
+                      {productPriceFrom(billingPlans, p.id).display}
+                      <span className="block text-xs font-medium text-secondary">a month</span>
                     </span>
                   </span>
                   <span className="mt-1 block text-sm text-secondary">{p.tagline}</span>
@@ -635,23 +641,29 @@ export default function Onboarding() {
           <Button
             size="lg"
             block
-            onClick={() => void confirmPayment()}
+            onClick={() => void confirmPayment(selectedPrice.currency || undefined)}
             disabled={submitting}
             loading={submitting}
             data-testid="confirm-payment"
           >
             {submitting
               ? 'Opening checkout…'
-              : `Continue to payment: ${selectedPlan.name}, US$${selectedPlan.price}`}
+              : `Continue to payment: ${selectedPlan.name}, ${selectedPrice.display}`}
           </Button>
+          <UsdCardOption
+            usd={selectedPrice.usdCard}
+            disabled={submitting}
+            onClick={() => void confirmPayment('USD')}
+            className="self-center"
+          />
           {submitError && (
             <p className="callout-danger" role="alert">
               {submitError}
             </p>
           )}
           <p className="text-center text-sm text-secondary">
-            One month of access, no automatic renewal. You are only charged after you confirm on the
-            payment page. Card or mobile money.{' '}
+            Renews every month until you cancel. You are only charged after you confirm on the
+            payment page. {paymentMethodsSentence(selectedPrice.methods)}{' '}
             <a href="/terms/" className="link">
               Terms
             </a>{' '}

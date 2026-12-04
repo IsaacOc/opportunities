@@ -30,12 +30,14 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/gen/calendar/v1/calendarv1connect"
 	"github.com/stawi-opportunities/opportunities/pkg/background"
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/calendarclient"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
+	"github.com/stawi-opportunities/opportunities/pkg/services"
 )
 
 func main() {
@@ -124,8 +126,11 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	// Suggested candidates: the consented talent pool in matching (S2S,
 	// this app's token). No raw access to matching's database.
 	var matching business.MatchingTalent = business.EmptyTalent{}
+	var portfolios business.ApplicantPortfolios = business.EmptyPortfolios{}
+	var catalog business.CatalogListings
 	if cfg.MatchingServiceURI != "" {
-		matching = business.MatchingClient{HTTP: svc.HTTPClientManager().Client(ctx), BaseURL: cfg.MatchingServiceURI}
+		mc := business.MatchingClient{HTTP: svc.HTTPClientManager().Client(ctx), BaseURL: cfg.MatchingServiceURI}
+		matching, portfolios, catalog = mc, mc, mc
 		log.Info("ats: consented talent via opportunities-matching")
 	} else {
 		log.Warn("ats: MATCHING_SERVICE_URI unset — no suggested candidates")
@@ -190,7 +195,83 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if err != nil {
 		return nil, err
 	}
+	// Free job posts live in the registry partition (the Stawi CV
+	// partition every Stawi CV user's token names); POSTS_ENABLED=false
+	// turns posting off (GetPostingConfig then answers enabled=false).
+	var posts repository.PostRepository
+	if cfg.PostsEnabled {
+		posts = repository.NewPostRepository(dbPool, registry)
+	} else {
+		log.Warn("ats: POSTS_ENABLED=false — free job posting is off")
+	}
+	// Job posts by WhatsApp/SMS: off unless POSTS_INTAKE_ENABLED and the rx
+	// route's queue are set (service-notification owns the number).
+	var drafts repository.PostDraftRepository
+	var intakeOpts []frame.Option
+	intakeURL := strings.TrimSpace(cfg.PostsIntakeQueueURL)
+	switch {
+	case !cfg.PostsIntakeEnabled:
+	case posts == nil || intakeURL == "":
+		log.Warn("ats: POSTS_INTAKE_ENABLED needs posting on and POSTS_INTAKE_QUEUE_URL; intake stays off")
+	default:
+		drafts = repository.NewPostDraftRepository(dbPool, registry)
+	}
+	// Paid posts: the hosted checkout (as the seeker products), with the
+	// checkout ledger in this service's database.
+	var postCheckout billing.Gateway
+	var postLedger *billing.Store
+	var postBilling billing.CollectionClient
+	if posts != nil && strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
+		sqlDB, dbErr := dbPool.DB(ctx, false).DB()
+		if dbErr != nil {
+			return nil, fmt.Errorf("ats: posting ledger: %w", dbErr)
+		}
+		postLedger = billing.NewStore(sqlDB)
+		billingTenant, billingPartition := cfg.BillingPartition()
+		partition := billing.Partition{TenantID: billingTenant, PartitionID: billingPartition}
+		var invoices billing.InvoiceCollector
+		if uri := strings.TrimSpace(cfg.BillingInvoicesURI); uri != "" {
+			if err := partition.Validate(); err != nil {
+				return nil, fmt.Errorf("ats: BILLING_INVOICES_URI needs the billing partition: %w", err)
+			}
+			clients, err := services.NewBillingSubscriptionClients(ctx, cfg, uri)
+			if err != nil {
+				return nil, fmt.Errorf("ats: billing clients: %w", err)
+			}
+			cb, err := billing.NewConnectBilling(clients.Collection, clients.Billing, partition)
+			if err != nil {
+				return nil, fmt.Errorf("ats: billing clients: %w", err)
+			}
+			invoices, postBilling = cb, cb
+			log.Info("ats: paid posts are invoiced in service-billing")
+		}
+		postCheckout = billing.NewPaymentGateway(nil, billing.GatewayOptions{
+			// Posts are paid in the Stawi CV product partition, as seeker
+			// payments are.
+			Partition:             partition,
+			PublicSiteURL:         cfg.PublicSiteURL,
+			CheckoutServiceURI:    cfg.CheckoutServiceURI,
+			CheckoutInternalToken: cfg.CheckoutInternalToken,
+			CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
+			Invoices:              invoices,
+		})
+		log.Info("ats: paid job posts through the hosted checkout")
+	} else if posts != nil {
+		log.Warn("ats: CHECKOUT_SERVICE_URI unset — only free posts can be posted")
+	}
+	if catalog == nil && posts != nil {
+		log.Warn("ats: MATCHING_SERVICE_URI unset — free posts take no applications (their catalog state cannot be read)")
+	}
 	biz := business.NewService(business.Deps{
+		Catalog:      catalog,
+		Posts:        posts,
+		Drafts:       drafts,
+		PostCheckout: postCheckout,
+		PostLedger:   postLedger,
+		PostBilling:  postBilling,
+		PostLimits: repository.PostLimits{
+			PerPosterPerDay: cfg.PostsPerPosterDaily, OpenPerPoster: cfg.PostsOpenMax, GlobalPerDay: cfg.PostsGlobalDaily,
+		},
 		Workspaces:        repository.NewWorkspaceRepository(dbPool, registry),
 		Partitions:        partitions,
 		Emails:            emails,
@@ -205,6 +286,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		AiRuns:            repository.NewAiRunRepository(ctx, dbPool, workMan),
 		Idempotency:       idem,
 		Matching:          matching,
+		Portfolios:        portfolios,
 		Billing:           business.LedgerBillingEmitter{Prefix: "result_hire"},
 		Notify: business.NotificationNotifier{
 			Outbox:              outbox,
@@ -218,20 +300,39 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		SiteBaseURL: cfg.PublicSiteURL,
 	})
 
+	if drafts != nil {
+		intakeOpts = append(intakeOpts, frame.WithRegisterSubscriber(handlers.IntakeQueue, intakeURL, handlers.IntakeHandler{Service: biz, Partition: cfg.PostsIntakePartitionID}))
+		if notifyClient != nil {
+			// The replies' templates (English and Swahili, SMS and WhatsApp).
+			if err := notify.EnsureDefinitions(ctx, notifyClient, notify.IntakeCatalog(
+				cfg.MessageTemplatePostIntakeLink, cfg.MessageTemplatePostIntakeHelp, cfg.PublicSiteURL)); err != nil {
+				log.WithError(err).Warn("ats: post intake reply templates not ensured; replies wait in the outbox")
+			}
+		} else {
+			log.Warn("ats: post intake on without NOTIFICATION_SERVICE_URI: replies wait in the outbox")
+		}
+		log.Info("ats: job posts by WhatsApp/SMS enabled")
+	}
+
 	// Background outbox drain (email/ICS).
 	poll := time.Duration(cfg.OutboxPollIntervalSeconds) * time.Second
 	if poll <= 0 {
 		poll = 15 * time.Second
 	}
 	worker := &business.OutboxWorker{
-		Outbox:              outbox,
-		Notify:              notifyClient,
-		Template:            cfg.MessageTemplateInterviewScheduled,
-		ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
-		InviteTemplate:      cfg.MessageTemplateWorkspaceInvite,
-		ProposedTemplate:    cfg.MessageTemplateInterviewProposed,
-		Listings:            listings,
-		Interval:            poll,
+		Outbox:               outbox,
+		Notify:               notifyClient,
+		Template:             cfg.MessageTemplateInterviewScheduled,
+		ApplicationTemplate:  cfg.MessageTemplateApplicationUpdated,
+		InviteTemplate:       cfg.MessageTemplateWorkspaceInvite,
+		ProposedTemplate:     cfg.MessageTemplateInterviewProposed,
+		ApplicantTemplate:    cfg.MessageTemplateApplicantNew,
+		IntakeLinkTemplate:   cfg.MessageTemplatePostIntakeLink,
+		IntakeHelpTemplate:   cfg.MessageTemplatePostIntakeHelp,
+		IntakePayTemplate:    cfg.MessageTemplatePostIntakePay,
+		PostExpiringTemplate: cfg.MessageTemplatePostExpiring,
+		Listings:             listings,
+		Interval:             poll,
 	}
 	// Frame owns the drain goroutine (one background consumer per service).
 	outboxLoop := background.Loop{Name: "notification-outbox", Run: func(bgCtx context.Context) error {
@@ -258,6 +359,82 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		}
 	}}
 
+	// Expired posts leave the board (every few minutes; replicas racing
+	// on one post conflict on its version and one of them wins).
+	postExpiryLoop := background.Loop{Name: "post-expiry", Run: func(bgCtx context.Context) error {
+		t := time.NewTicker(5 * time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-bgCtx.Done():
+				return nil
+			case <-t.C:
+				if n, err := biz.PurgeDrafts(bgCtx); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: draft purge failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("purged", n).Info("ats: expired message drafts deleted")
+				}
+				if n, err := biz.ExpirePosts(bgCtx, 200); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: post expiry sweep failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("expired", n).Info("ats: expired posts closed")
+				}
+				if n, err := biz.PurgeUnpaidPosts(bgCtx, 200); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: unpaid post purge failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("purged", n).Info("ats: abandoned unpaid posts deleted")
+				}
+				if n, err := biz.RemindExpiringPosts(bgCtx, 200); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: post reminder sweep failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("reminded", n).Info("ats: posters told their posts end soon")
+				}
+			}
+		}
+	}}
+
+	// Posting payments the poster never came back for are confirmed by
+	// polling the checkout (each replica may sweep: activation is claimed).
+	reconcileEvery := time.Duration(cfg.PostPaymentReconcileSeconds) * time.Second
+	if reconcileEvery <= 0 {
+		reconcileEvery = time.Minute
+	}
+	paymentLoop := background.Loop{Name: "post-payments", Run: func(bgCtx context.Context) error {
+		if postLedger == nil {
+			return nil
+		}
+		t := time.NewTicker(reconcileEvery)
+		defer t.Stop()
+		// Refunds the checkout reports are checked less often (each paid
+		// checkout of the last 30 days is asked about).
+		refunds := time.NewTicker(10 * time.Minute)
+		defer refunds.Stop()
+		for {
+			select {
+			case <-bgCtx.Done():
+				return nil
+			case <-t.C:
+				if res, err := biz.ReconcilePostPayments(bgCtx); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: posting payment sweep failed")
+				} else if res.Activated > 0 || res.Failed > 0 {
+					util.Log(bgCtx).WithField("activated", res.Activated).WithField("failed", res.Failed).Info("ats: posting payments resolved")
+				}
+			case <-refunds.C:
+				if n, err := biz.SweepPostRefunds(bgCtx, 500); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: posting refund sweep failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("refunded", n).Info("ats: refunded posting payments applied")
+				}
+			}
+		}
+	}}
+	if postLedger != nil && notifyClient != nil {
+		if err := notify.EnsureDefinitions(ctx, notifyClient, notify.PostingCatalog(
+			cfg.MessageTemplatePostIntakePay, cfg.MessageTemplatePostExpiring)); err != nil {
+			log.WithError(err).Warn("ats: paid posting templates not ensured; those messages wait in the outbox")
+		}
+	}
+
 	allowDev := !cfg.AuthRequireJWT
 	var authenticator security.Authenticator
 	if cfg.AuthRequireJWT {
@@ -278,6 +455,8 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		Authenticator:   authenticator,
 		AllowDevHeaders: allowDev,
 		Idempotency:     idem,
+		// Operators record posting refunds (admin role on their token).
+		Admin: &httpmw.AdminAuthConfig{Authenticator: authenticator, AllowUnauthenticated: false},
 	})
 	if err != nil {
 		return nil, err
@@ -287,9 +466,10 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if err != nil {
 		return nil, err
 	}
+	queueOpts = append(queueOpts, intakeOpts...)
 	return append(queueOpts,
 		frame.WithHTTPHandler(httpmw.CORS(origins, mux)),
-		background.Option(outboxLoop, sweepLoop),
+		background.Option(outboxLoop, sweepLoop, postExpiryLoop, paymentLoop),
 	), nil
 }
 

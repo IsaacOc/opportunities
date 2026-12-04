@@ -1,10 +1,12 @@
 package v1
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -16,10 +18,28 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
 
+// LifecycleCandidates is the candidate store cancel / change-plan /
+// history use. *repository.CandidateRepository implements it.
+type LifecycleCandidates interface {
+	CandidateProfileReader
+	ScheduleCancelAtPeriodEnd(ctx context.Context, candidateID string) (time.Time, error)
+	ApplySubscriptionChange(ctx context.Context, ch billing.SubscriptionChange) (bool, error)
+	ChangePlan(ctx context.Context, candidateID, newPlanID string, immediate bool) error
+}
+
+var _ LifecycleCandidates = (*repository.CandidateRepository)(nil)
+
 // BillingLifecycleDeps powers cancel / change-plan / history.
 type BillingLifecycleDeps struct {
-	Candidates *repository.CandidateRepository
+	Candidates LifecycleCandidates
 	Store      *billing.Store
+	// Collection cancels billing subscriptions (renewal). nil: a billing
+	// subscriber's cancel is refused (503) rather than only flagged locally.
+	Collection billing.CollectionClient
+	// Invoices reads the caller's billing invoices and receipts for the
+	// payment history (numbers and hosted document links). nil: the
+	// history is the local checkout ledger alone.
+	Invoices billing.InvoiceHistory
 }
 
 // --- POST /billing/cancel -----------------------------------------------
@@ -31,16 +51,25 @@ type cancelInput struct {
 
 type cancelResponse struct {
 	Success bool `json:"success"`
-	// EffectiveDate and AccessUntil are both the pass end: access stays
-	// until then, nothing is refunded.
+	// EffectiveDate and AccessUntil are both the period end: access stays
+	// until then; cancelling refunds nothing.
 	EffectiveDate string `json:"effective_date"`
 	AccessUntil   string `json:"access_until"`
 }
 
-// CancelHandler turns off the "buy another month" reminders for the
-// caller's pass. Passes never renew automatically, so there is nothing to
-// stop charging: access stays active until current_period_end and the
-// reconciler flips the row to cancelled after that.
+// CancelHandler cancels the renewal of the caller's plan.
+//
+// A monthly subscription is cancelled in service-billing at the end of its
+// period (CollectionService.CancelSubscription): it is not charged again
+// and access stays until current_period_end. A one-month pass (bought
+// before subscriptions) never renews, so cancelling it turns off the "buy
+// another month" reminders; access also stays until the pass ends. Either
+// way the period-end sweep ends the plan after that. Cancelling never
+// refunds. A refund is asked for under the 14-day money-back policy
+// (/refunds/) and issued by support. Billing's subscription.refunded
+// event then ends the refunded subscription period; the reconciler's
+// refund watch ends a refunded pass (docs/billing/provisioning.md,
+// Refunds).
 func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -71,6 +100,11 @@ func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 		var in cancelInput
 		_ = json.Unmarshal(body, &in)
 
+		if cand.HasBillingSubscription() && billing.HoldsPlan(string(cand.Subscription)) {
+			cancelBillingSubscription(w, r, deps, cand, in.Reason)
+			return
+		}
+
 		end, err := deps.Candidates.ScheduleCancelAtPeriodEnd(ctx, cand.ID)
 		if errors.Is(err, repository.ErrNoActivePass) || errors.Is(err, repository.ErrCandidateNotFound) {
 			httpmw.ProblemJSON(w, http.StatusConflict, "not_subscribed", "no active pass to cancel")
@@ -91,6 +125,56 @@ func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 			AccessUntil:   until,
 		})
 	}
+}
+
+// cancelBillingSubscription cancels a billing subscription's renewal and
+// mirrors the cancel flag at once (the cancelled lifecycle event and the
+// reconciler confirm it later). A paused subscription ends at once.
+func cancelBillingSubscription(w http.ResponseWriter, r *http.Request, deps BillingLifecycleDeps, cand *domain.CandidateProfile, reason string) {
+	ctx := r.Context()
+	log := util.Log(ctx).WithField("candidate_id", cand.ID).WithField("subscription_id", cand.BillingSubscriptionID)
+	if deps.Collection == nil {
+		httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "billing_unavailable", "subscriptions are not available right now — try again shortly")
+		return
+	}
+	// A paused subscription is over now (billing cancels a suspended one at
+	// once, or no longer has it); an active one runs to its period end.
+	paused := billing.Paused(string(cand.Subscription))
+	ch := billing.SubscriptionChange{
+		Kind:           billing.ChangeCancelled,
+		CandidateKey:   cand.ID,
+		SubscriptionID: cand.BillingSubscriptionID,
+		Ended:          paused,
+	}
+	if _, err := deps.Collection.CancelSubscription(ctx, cand.BillingSubscriptionID); err != nil {
+		if !paused || !errors.Is(err, billing.ErrSubscriptionNotFound) {
+			log.WithError(err).Error("billing/cancel: billing cancel failed")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "cancel_failed", "could not cancel — try again shortly")
+			return
+		}
+		// Billing has no such subscription: nothing will renew it; release
+		// the paused plan so a new one can be bought.
+		log.WithError(err).Warn("billing/cancel: billing has no such subscription; releasing the paused plan")
+		ch = billing.SubscriptionChange{Kind: billing.ChangeGone, CandidateKey: cand.ID, SubscriptionID: cand.BillingSubscriptionID}
+	}
+	if _, err := deps.Candidates.ApplySubscriptionChange(ctx, ch); err != nil {
+		if paused {
+			// The seeker is told it ended now: it must have, or they stay
+			// paused with nothing to renew. Retrying is safe.
+			log.WithError(err).Error("billing/cancel: paused plan not ended locally")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "cancel_failed", "could not cancel — try again shortly")
+			return
+		}
+		// Billing has cancelled it; the lifecycle event / reconciler mirror it.
+		log.WithError(err).Warn("billing/cancel: local cancel flag not written")
+	}
+	log.WithField("reason", reason).Info("billing/cancel: subscription renewal cancelled")
+	until := ""
+	if cand.CurrentPeriodEnd != nil {
+		until = cand.CurrentPeriodEnd.UTC().Format(time.RFC3339)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(cancelResponse{Success: true, EffectiveDate: until, AccessUntil: until})
 }
 
 // --- POST /billing/change-plan ------------------------------------------
@@ -152,6 +236,13 @@ func ChangePlanHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusConflict, "not_subscribed", "active subscription required to change plan")
 			return
 		}
+		if cand.HasBillingSubscription() {
+			// Billing prices the subscription; a local plan switch would
+			// charge one plan and grant another.
+			httpmw.ProblemJSON(w, http.StatusConflict, "change_unavailable",
+				"cancel the renewal and subscribe to the other plan when this month ends")
+			return
+		}
 		if strings.EqualFold(cand.PlanID, string(planID)) {
 			httpmw.ProblemJSON(w, http.StatusBadRequest, "same_plan", "already on that plan")
 			return
@@ -196,9 +287,24 @@ type invoiceItem struct {
 	Currency string  `json:"currency"`
 	Status   string  `json:"status"` // paid | pending | failed
 	PlanID   string  `json:"plan_id,omitempty"`
+	// InvoiceID / Number are billing's invoice and its number (empty for
+	// payments billing never invoiced); ReceiptNumber is the receipt of a
+	// paid invoice. HostedURL is the customer page of the receipt (else the
+	// invoice); PDFURL repeats it for the dashboard's download link.
+	InvoiceID     string `json:"invoice_id,omitempty"`
+	Number        string `json:"number,omitempty"`
+	ReceiptNumber string `json:"receipt_number,omitempty"`
+	HostedURL     string `json:"hosted_url,omitempty"`
+	PDFURL        string `json:"pdf_url,omitempty"`
 }
 
-// InvoicesHandler lists the candidate's checkout ledger as payment history.
+// invoiceHistoryLimit is how many payments the history shows.
+const invoiceHistoryLimit = 50
+
+// InvoicesHandler lists the candidate's payment history: the checkout
+// ledger, joined with the billing invoices and receipts of the caller's
+// profile (renewals billing charged on its own appear from billing alone).
+// Billing unreachable: the ledger alone, without numbers or links.
 func InvoicesHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -218,35 +324,137 @@ func InvoicesHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "candidate_lookup_failed", "could not load candidate")
 			return
 		}
-		rows, err := deps.Store.ListByCandidate(ctx, ledgerKeysOf(cand, profileID), 50)
+		rows, err := deps.Store.ListByCandidate(ctx, ledgerKeysOf(cand, profileID), invoiceHistoryLimit)
 		if err != nil {
 			util.Log(ctx).WithError(err).Warn("billing/invoices: list failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "list_failed", "could not load history")
 			return
 		}
-		out := make([]invoiceItem, 0, len(rows))
-		for _, c := range rows {
-			st := string(c.Status)
-			switch st {
-			case string(billing.StatusPaid):
-				st = "paid"
-			case string(billing.StatusFailed):
-				st = "failed"
-			default:
-				st = "pending"
+		var invoices []billing.Invoice
+		var receipts []billing.PaymentReceipt
+		if deps.Invoices != nil {
+			invoices, receipts, err = deps.Invoices.CustomerInvoices(ctx, profileID, 2*invoiceHistoryLimit)
+			if err != nil {
+				util.Log(ctx).WithError(err).WithField("profile_id", profileID).
+					Warn("billing/invoices: billing documents unavailable; serving the ledger alone")
+				invoices, receipts = nil, nil
 			}
-			amount := float64(c.AmountCents) / 100.0
-			out = append(out, invoiceItem{
-				ID:       c.PromptID,
-				Date:     c.CreatedAt.UTC().Format(time.RFC3339),
-				Amount:   amount,
-				Currency: firstNonEmptyStr(c.Currency, "USD"),
-				Status:   st,
-				PlanID:   c.PlanID,
-			})
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(out)
+		_ = json.NewEncoder(w).Encode(paymentHistory(rows, invoices, receipts, invoiceHistoryLimit))
+	}
+}
+
+// paymentHistory merges the checkout ledger with billing's invoices and
+// receipts, newest first, up to limit. A ledger row takes the number and
+// links of the invoice it paid; an invoice no row paid (a renewal) is
+// listed on its own, unless it is a draft or voided, or an unpaid purchase
+// invoice (its checkout never opened).
+func paymentHistory(rows []billing.Checkout, invoices []billing.Invoice, receipts []billing.PaymentReceipt, limit int) []invoiceItem {
+	receiptOf := make(map[string]billing.PaymentReceipt, len(receipts))
+	for _, rc := range receipts {
+		if prev, ok := receiptOf[rc.InvoiceID]; !ok || rc.PaidAt.After(prev.PaidAt) {
+			receiptOf[rc.InvoiceID] = rc
+		}
+	}
+	byID := make(map[string]billing.Invoice, len(invoices))
+	for _, inv := range invoices {
+		byID[inv.ID] = inv
+	}
+	type dated struct {
+		at   time.Time
+		item invoiceItem
+	}
+	all := make([]dated, 0, len(rows)+len(invoices))
+	used := make(map[string]bool, len(rows))
+	for _, c := range rows {
+		item := invoiceItem{
+			ID:       c.PromptID,
+			Date:     c.CreatedAt.UTC().Format(time.RFC3339),
+			Amount:   float64(c.AmountCents) / 100.0,
+			Currency: firstNonEmptyStr(c.Currency, "USD"),
+			Status:   ledgerHistoryStatus(c.Status),
+			PlanID:   c.PlanID,
+		}
+		if inv, ok := byID[c.BillingInvoiceID]; ok && c.BillingInvoiceID != "" {
+			used[inv.ID] = true
+			withDocuments(&item, inv, receiptOf)
+			if inv.State == billing.InvoiceStatePaid {
+				item.Status = "paid" // billing settled it before the ledger caught up
+			}
+		}
+		all = append(all, dated{at: c.CreatedAt, item: item})
+	}
+	for _, inv := range invoices {
+		if used[inv.ID] || inv.State == billing.InvoiceStateDraft || inv.State == billing.InvoiceStateVoided {
+			continue
+		}
+		if billing.IsPurchaseInvoiceSource(inv.SourceType) && inv.State != billing.InvoiceStatePaid {
+			// A purchase invoice no checkout claimed was never put in front
+			// of the payer (its checkout failed to open): not owed.
+			continue
+		}
+		at := inv.IssuedAt
+		if !inv.PaidAt.IsZero() {
+			at = inv.PaidAt
+		}
+		item := invoiceItem{
+			ID:       inv.ID,
+			Date:     at.UTC().Format(time.RFC3339),
+			Amount:   float64(inv.TotalMinor) / 100.0,
+			Currency: firstNonEmptyStr(inv.Currency, "USD"),
+			Status:   invoiceHistoryStatus(inv.State),
+		}
+		withDocuments(&item, inv, receiptOf)
+		all = append(all, dated{at: at, item: item})
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].at.After(all[j].at) })
+	if len(all) > limit {
+		all = all[:limit]
+	}
+	out := make([]invoiceItem, 0, len(all))
+	for _, d := range all {
+		out = append(out, d.item)
+	}
+	return out
+}
+
+// withDocuments adds the invoice's number and the receipt (else invoice)
+// link to a history item.
+func withDocuments(item *invoiceItem, inv billing.Invoice, receiptOf map[string]billing.PaymentReceipt) {
+	item.InvoiceID, item.Number = inv.ID, inv.Number
+	item.HostedURL = inv.HostedURL
+	if rc, ok := receiptOf[inv.ID]; ok {
+		item.ReceiptNumber = rc.Number
+		if rc.HostedURL != "" {
+			item.HostedURL = rc.HostedURL
+		}
+	}
+	item.PDFURL = item.HostedURL
+}
+
+// ledgerHistoryStatus is a checkout's history status.
+func ledgerHistoryStatus(st billing.Status) string {
+	switch st {
+	case billing.StatusPaid:
+		return "paid"
+	case billing.StatusFailed:
+		return "failed"
+	default:
+		return "pending"
+	}
+}
+
+// invoiceHistoryStatus is a billing invoice's history status: paid, owed
+// (pending) or cancelled by credit notes before any payment (failed).
+func invoiceHistoryStatus(state string) string {
+	switch state {
+	case billing.InvoiceStatePaid:
+		return "paid"
+	case billing.InvoiceStateCredited:
+		return "failed"
+	default:
+		return "pending"
 	}
 }
 

@@ -32,6 +32,13 @@ export interface SiteConfig {
    * to restore the hard paywall (unpaid users are sent to /onboarding/).
    */
   freeTierDashboard: boolean;
+
+  /**
+   * Payment methods checkout offers (ui/data/plans.json paymentMethods,
+   * the same keys pkg/billing sends to checkout). Drives copy such as
+   * "Pay by card".
+   */
+  paymentMethods: string[];
 }
 
 const DEFAULTS: SiteConfig = {
@@ -58,6 +65,7 @@ const DEFAULTS: SiteConfig = {
   posthogApiKey: '',
   posthogHost: '',
   freeTierDashboard: true,
+  paymentMethods: ['card'],
 };
 
 let cached: SiteConfig | null = null;
@@ -77,6 +85,7 @@ function loadFromMeta(): SiteConfig {
     const parsed = JSON.parse(el.content) as Partial<Record<keyof SiteConfig, unknown>>;
     const merged = { ...DEFAULTS, ...stripEmpty(parsed) } as SiteConfig;
     merged.freeTierDashboard = parseFlag(parsed.freeTierDashboard, DEFAULTS.freeTierDashboard);
+    merged.paymentMethods = parseMethods(parsed.paymentMethods, DEFAULTS.paymentMethods);
     return merged;
   } catch {
     return DEFAULTS;
@@ -92,6 +101,16 @@ export function parseFlag(value: unknown, fallback: boolean): boolean {
     if (v === 'false' || v === '0' || v === 'no') return false;
   }
   return fallback;
+}
+
+/** A list of method keys from a Hugo param (array, or comma list via HUGO_PARAMS_*). */
+export function parseMethods(value: unknown, fallback: string[]): string[] {
+  const raw = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
+  const keys = raw
+    .filter((v): v is string => typeof v === 'string')
+    .map((v) => v.trim().toLowerCase())
+    .filter((v) => v !== '');
+  return keys.length > 0 ? keys : fallback;
 }
 
 /** Non-negative integer from a Hugo param (number, or string via HUGO_PARAMS_*). */

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
+import { useProductPrice } from '@/utils/localPrice';
 import { Button } from '@/components/ui/Button';
 import { Panel } from './Panel';
 import { InvoiceHistory } from './InvoiceHistory';
@@ -7,35 +8,63 @@ import { fetchInvoices, type Invoice } from '@/api/billing';
 import type { StringKey } from '@/i18n/strings';
 import { passDate, renewalOpen } from '@/utils/pass';
 import type { RenewState } from '@/hooks/useRenewLink';
+import { usePausedRenewal } from '@/hooks/usePausedRenewal';
+import { PausedCancelAction } from './PausedCancelAction';
+import type { MeSubscription, SubscriptionKind } from '@/api/profile';
+import { isPausedSubscriptionStatus } from '@/utils/userStage';
 
 /**
- * The current one-month pass (passes never renew on their own), the way to
- * buy the next month in its last week, and receipts.
+ * The current plan and receipts. A monthly subscription (kind
+ * "subscription") renews itself until cancelled: it shows the renewal date
+ * and "Cancel renewal". A legacy one-month pass (kind "pass" or unknown)
+ * never renews: it offers the next month in its last week and "Stop
+ * reminders". A paused subscription (its month ended without a renewal)
+ * says so and offers "Renew", which pays the outstanding renewal and
+ * brings the plan back at once, and "Cancel plan", which ends it now.
  */
 export function BillingPanel({
   plan,
   accessUntil,
   cancelAtPeriodEnd,
+  kind,
+  renews,
+  nextChargeAt,
+  pausedSince,
+  status,
   renewState,
   onRenew,
+  onRestored,
   onOpenPlanChange,
   onOpenCancel,
   t,
   now = Date.now(),
 }: {
   plan: PlanId;
-  /** End of the current pass. */
+  /** End of the current paid period. */
   accessUntil?: string;
-  /** The holder turned the "buy another month" reminders off. */
+  /** Subscription: renewal cancelled. Pass: the "buy another month" reminders are off. */
   cancelAtPeriodEnd?: boolean;
+  /** "subscription" for a monthly subscription; "pass" or missing for a legacy one-month pass. */
+  kind?: SubscriptionKind;
+  /** The subscription will renew (at nextChargeAt). */
+  renews?: boolean;
+  /** When billing charges the renewal; can be before accessUntil (carried pass days). */
+  nextChargeAt?: string;
+  /** When a paused plan's paid access ended. */
+  pausedSince?: string;
+  /** GET /me/subscription status; "paused" means the month ended unrenewed. */
+  status?: MeSubscription['status'];
   renewState?: RenewState;
   onRenew: (plan: PlanId) => void;
+  /** A paused plan was renewed, cancelled or ended without leaving the page: refetch it. */
+  onRestored?: () => void;
   onOpenPlanChange: () => void;
   onOpenCancel: () => void;
   t: (k: StringKey, fallback?: string) => string;
   now?: number;
 }) {
   const info = planById(plan);
+  const price = useProductPrice(plan);
   // Only offer a plan change when another plan is actually on offer.
   const canChangePlan = OFFERED_PLANS.some((p) => p.id !== plan);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -56,9 +85,150 @@ export function BillingPanel({
     };
   }, []);
 
+  const pausedRenewal = usePausedRenewal(onRestored);
+
   const until = passDate(accessUntil);
-  const canRenew = renewalOpen(accessUntil, now);
+  // Billing's charge date; access can run on past it on carried pass days.
+  const renewsOn = passDate(nextChargeAt) || until;
   const starting = renewState?.kind === 'starting';
+
+  if (kind === 'subscription' && isPausedSubscriptionStatus(status)) {
+    const since = passDate(pausedSince) || until;
+    const renewing = pausedRenewal.state.kind === 'starting';
+    return (
+      <div className="space-y-6">
+        <Panel title={t('settings.sectionSubscription')}>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-main">
+                <span className="font-semibold">{info.name}</span>
+                <span className="text-secondary"> · {t('dash.monthlySubscription')}</span>
+              </p>
+              {since && (
+                <p className="mt-1 text-sm text-secondary" data-testid="paused-since">
+                  {t('dash.pausedSince')} <b className="text-main">{since}</b>
+                </p>
+              )}
+            </div>
+            <p className="text-right">
+              <span className="text-2xl font-semibold">{price.display}</span>
+              <span className="block text-xs text-secondary">{t('dash.perMonthRenewing')}</span>
+            </p>
+          </div>
+
+          <div className="callout-warn mt-4" role="alert" data-testid="plan-paused">
+            <p className="font-semibold">{t('dash.planPaused')}</p>
+            <p className="mt-1 text-sm">{t('dash.planPausedHint')}</p>
+          </div>
+          {pausedRenewal.state.kind === 'error' && (
+            <p className="callout-warn mt-4" role="alert" data-testid="renew-error">
+              {t(pausedRenewal.state.message)}
+            </p>
+          )}
+          {pausedRenewal.state.kind === 'done' && (
+            <p className="callout mt-4" role="status" data-testid="renew-done">
+              {t(pausedRenewal.state.message)}
+            </p>
+          )}
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              type="button"
+              onClick={() => void pausedRenewal.renew()}
+              disabled={renewing}
+              data-testid="renew-paused"
+            >
+              {renewing ? t('dash.renewOpening') : t('dash.renewNow')}
+            </Button>
+            <PausedCancelAction onCancelled={onRestored} />
+          </div>
+        </Panel>
+
+        <ReceiptsPanel loading={historyLoading} invoices={invoices} t={t} />
+      </div>
+    );
+  }
+
+  if (kind === 'subscription') {
+    return (
+      <div className="space-y-6">
+        <Panel title={t('settings.sectionSubscription')}>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-main">
+                <span className="font-semibold">{info.name}</span>
+                <span className="text-secondary"> · {t('dash.monthlySubscription')}</span>
+              </p>
+              <p className="mt-1 text-sm text-secondary" data-testid="access-until">
+                {cancelAtPeriodEnd ? (
+                  <>
+                    {t('dash.renewalCancelledUntil')} <b className="text-main">{until || '—'}</b>
+                  </>
+                ) : renewsOn && renews ? (
+                  <>
+                    {t('dash.renewsOn')} <b className="text-main">{renewsOn}</b>
+                    {until && until !== renewsOn ? (
+                      <>
+                        {' · '}
+                        {t('dash.accessUntil')} <b className="text-main">{until}</b>
+                      </>
+                    ) : null}
+                  </>
+                ) : until ? (
+                  <>
+                    {t('dash.accessUntil')} <b className="text-main">{until}</b>
+                  </>
+                ) : (
+                  t('dash.active')
+                )}
+              </p>
+            </div>
+            <p className="text-right">
+              <span className="text-2xl font-semibold">{price.display}</span>
+              <span className="block text-xs text-secondary">{t('dash.perMonthRenewing')}</span>
+            </p>
+          </div>
+
+          <p className="mt-3 text-sm text-secondary">
+            {cancelAtPeriodEnd
+              ? 'Your subscription will not renew and you will not be charged again.'
+              : 'Renews every month until you cancel. If you cancel, you keep access to the end of the month you paid for.'}
+          </p>
+          {renewState?.kind === 'subscribed' && (
+            <p className="callout mt-4" role="status">
+              You already have a monthly subscription, so there is nothing to buy.
+              {!cancelAtPeriodEnd && renewsOn ? ` It renews on ${renewsOn}.` : ''}
+            </p>
+          )}
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            {canChangePlan && (
+              <Button variant="primary" size="sm" type="button" onClick={onOpenPlanChange}>
+                {t('dash.changePlan')}
+              </Button>
+            )}
+            {renews && !cancelAtPeriodEnd && (
+              <Button
+                variant="ghost"
+                size="sm"
+                type="button"
+                onClick={onOpenCancel}
+                data-testid="cancel-renewal"
+              >
+                {t('cancel.renewalTitle')}
+              </Button>
+            )}
+          </div>
+        </Panel>
+
+        <ReceiptsPanel loading={historyLoading} invoices={invoices} t={t} />
+      </div>
+    );
+  }
+
+  const canRenew = renewalOpen(accessUntil, now);
 
   return (
     <div className="space-y-6">
@@ -80,7 +250,7 @@ export function BillingPanel({
             </p>
           </div>
           <p className="text-right">
-            <span className="text-2xl font-semibold">${info.price}</span>
+            <span className="text-2xl font-semibold">{price.display}</span>
             <span className="block text-xs text-secondary">{t('dash.perMonth')}</span>
           </p>
         </div>
@@ -134,16 +304,30 @@ export function BillingPanel({
         </div>
       </Panel>
 
-      <Panel title={t('invoice.receiptsTitle')}>
-        <p className="mb-3 text-xs text-secondary">
-          Payment history for your account. Download a receipt when a PDF link is available.
-        </p>
-        {historyLoading ? (
-          <p className="text-sm text-secondary">{t('common.loading')}</p>
-        ) : (
-          <InvoiceHistory invoices={invoices} t={t} />
-        )}
-      </Panel>
+      <ReceiptsPanel loading={historyLoading} invoices={invoices} t={t} />
     </div>
+  );
+}
+
+function ReceiptsPanel({
+  loading,
+  invoices,
+  t,
+}: {
+  loading: boolean;
+  invoices: Invoice[];
+  t: (k: StringKey, fallback?: string) => string;
+}) {
+  return (
+    <Panel title={t('invoice.receiptsTitle')}>
+      <p className="mb-3 text-xs text-secondary">
+        Payment history for your account. Download a receipt when a PDF link is available.
+      </p>
+      {loading ? (
+        <p className="text-sm text-secondary">{t('common.loading')}</p>
+      ) : (
+        <InvoiceHistory invoices={invoices} t={t} />
+      )}
+    </Panel>
   );
 }

@@ -710,7 +710,22 @@ export type AdminOpportunity = {
   last_seen_at: string;
   attributes?: Record<string, unknown>;
   updated_at: string;
+  /** A free post by a household or small business (newer api only). */
+  is_post?: boolean;
 };
+
+/** Source id of listings from Stawi Hire and free posts. */
+export const STAWI_HIRE_SOURCE = "stawi-hire";
+
+/** A free post (the api's is_post, or its attribute on an older api). */
+export function isPost(o: Pick<AdminOpportunity, "is_post" | "attributes">): boolean {
+  return o.is_post === true || o.attributes?.apply_channel === "stawi_post";
+}
+
+/** Hidden by the catalog's review hold (not by a moderator). */
+export function isHeld(o: Pick<AdminOpportunity, "hidden" | "hidden_reason">): boolean {
+  return o.hidden && (o.hidden_reason ?? "").startsWith("held:");
+}
 
 export type AdminOpportunityListResponse = {
   opportunities: AdminOpportunity[];
@@ -725,6 +740,8 @@ export type ListOpportunitiesParams = {
   country?: string;
   source_id?: string;
   hidden?: "true" | "false" | "";
+  /** Waiting for review (catalog hold); older apis ignore it. */
+  held?: "true" | "";
   limit?: number;
   offset?: number;
 };
@@ -738,6 +755,7 @@ export const listOpportunities = (
   if (params.country) qs.set("country", params.country);
   if (params.source_id) qs.set("source_id", params.source_id);
   if (params.hidden) qs.set("hidden", params.hidden);
+  if (params.held) qs.set("held", params.held);
   qs.set("limit", String(params.limit ?? 50));
   qs.set("offset", String(params.offset ?? 0));
   return fetchAdminJSON<AdminOpportunityListResponse>(
@@ -884,6 +902,15 @@ export function parseAdminError(e: unknown): AdminApiError {
   const msg = /"message"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(body)?.[1];
   const text = msg !== undefined ? msg.replace(/\\"/g, '"') + (body.endsWith("}") ? "" : "…") : body || `HTTP ${status}`;
   return new AdminApiError(status, code, text);
+}
+
+/** A failed hide/unhide (approve/reject) as a sentence for the toast. */
+export function moderationErrorText(e: unknown): string {
+  const err = parseAdminError(e);
+  if (err.code === "employer_unlisted") {
+    return "The poster closed this listing, so it cannot be approved.";
+  }
+  return err.message;
 }
 
 /**
@@ -1405,3 +1432,69 @@ export const listAudit = (f: AuditFilter = {}) => {
   qs.set("limit", String(f.limit ?? 50));
   return adminGet<{ entries: AuditEntry[]; next_before: string; next_before_id?: string }>(`/admin/audit?${qs.toString()}`);
 };
+
+// ── Payer-name review ─────────────────────────────────────────────────
+// Names a person's payments were made under, flagged by service-profile
+// for an account-integrity review. Admin only: never shown elsewhere.
+
+export type PayerReviewStatus = "review" | "cleared" | "all";
+
+export type PayerName = {
+  name: string;
+  provider: string;
+  first_seen: string;
+  last_seen: string;
+  count: number;
+  matches_profile: boolean;
+};
+
+export type PayerReview = {
+  profile_id: string;
+  handle: string;
+  profile_name: string;
+  status: string;
+  reasons: string[];
+  names: PayerName[];
+  shared_contact_profiles: number;
+  shared_name_profiles: number;
+  evaluated_at?: string;
+  cleared_by?: string;
+  cleared_at?: string;
+};
+
+export type PayerReviewList = {
+  items: PayerReview[];
+  status: PayerReviewStatus;
+  page: number;
+  count: number;
+  has_more: boolean;
+};
+
+export const listPayerReviews = (status: PayerReviewStatus = "review", page = 0, count = 50) => {
+  const qs = new URLSearchParams({ status, page: String(page), count: String(count) });
+  return adminGet<PayerReviewList>(`/admin/payer-reviews?${qs.toString()}`);
+};
+
+export const clearPayerReview = (profileId: string, reason?: string) =>
+  adminSend<{ profile_id: string; status: string }>(
+    `/admin/payer-reviews/${encodeURIComponent(profileId)}/clear`,
+    "POST",
+    undefined,
+    { reason },
+  );
+
+/** A payer-review reason as an operator reads it. */
+export function payerReasonLabel(reason: string): string {
+  switch (reason) {
+    case "profile_name_mismatch":
+      return "Payer name differs from profile";
+    case "many_payer_names":
+      return "Many payer names";
+    case "shared_payer_contact":
+      return "Payer number shared with other profiles";
+    case "shared_payer_name":
+      return "Payer name shared with other profiles";
+    default:
+      return reason.replace(/_/g, " ");
+  }
+}

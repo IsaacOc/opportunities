@@ -33,6 +33,16 @@ type OutboxWorker struct {
 	InviteTemplate string
 	// ProposedTemplate is the "pick an interview time" template.
 	ProposedTemplate string
+	// ApplicantTemplate tells a free post's poster of an application.
+	ApplicantTemplate string
+	// IntakeLinkTemplate / IntakeHelpTemplate answer a job post sent by
+	// WhatsApp or SMS (the confirm link; how to write the message).
+	IntakeLinkTemplate string
+	IntakeHelpTemplate string
+	// IntakePayTemplate sends a message post's checkout link.
+	IntakePayTemplate string
+	// PostExpiringTemplate tells a poster their post ends soon.
+	PostExpiringTemplate string
 	// Listings publishes listing changes; nil leaves them pending.
 	Listings ListingPublisher
 	// Interval between drain cycles.
@@ -153,10 +163,16 @@ func (w *OutboxWorker) deliver(ctx context.Context, msg *models.OutboxMessage) e
 		out = inviteMessage(w.InviteTemplate, msg.ID, payload)
 	case models.OutboxKindInterviewProposed:
 		out = proposedMessage(w.ProposedTemplate, msg.ID, payload)
+	case models.OutboxKindApplicantNew:
+		out = applicantMessage(w.ApplicantTemplate, msg.ID, payload)
+	case models.OutboxKindPostIntakeReply:
+		out = intakeReplyMessage(w.IntakeLinkTemplate, w.IntakeHelpTemplate, w.IntakePayTemplate, msg.ID, payload)
+	case models.OutboxKindPostExpiring:
+		out = postExpiringNotice(w.PostExpiringTemplate, msg.ID, payload)
 	default:
 		out = interviewMessage(w.Template, msg.ID, payload)
 	}
-	if out.ProfileID == "" && out.Email == "" {
+	if out.ProfileID == "" && out.Email == "" && out.Phone == "" {
 		// Nothing to deliver; treat as done.
 		return nil
 	}

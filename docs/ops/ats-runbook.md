@@ -114,6 +114,72 @@ Every employer works in a **workspace**: its own tenancy partition in the Stawi 
 5. **Mail.** Candidate mail is the interview invite and the application received, rejected and hired updates. All of it goes through the outbox under the Stawi CV partition (`NOTIFICATION_SENDER_*`).
 6. **Calendar.** Calls to service_calendar carry the employer's tenancy (`X-Tenant-Id` / `X-Partition-Id`), so each employer's resources and bookings stay in its workspace.
 
+## Job posts (households and small businesses)
+
+Design: `docs/superpowers/specs/2026-12-02-post-a-job-design.md` (revised 2026-12-03: no contact numbers; applications and Hire).
+
+- Self-service RPCs (no workspace header, no `service_ats` role): `GetPostingConfig`, `CreatePost`, `ListMyPosts`, `GetMyPost`, `UpdateMyPost`, `CloseMyPost`, `RenewMyPost`, `BuyPostPack`, `GetPostPayment`, `ClaimPostDraft`. Posting is open to Stawi CV tokens (registry partition) with a verified email or phone, the same rule as creating any workspace.
+- **Personal workspace.** The first post creates the poster's personal Hire workspace (`ats_workspaces.kind = 'personal'`, name "My job posts", one per owner). It gets its own tenancy partition under the Hire container, exactly as a company workspace does (`CreatePartition`, owner role, no hand-written tuples). Each post is an ATS job (`origin = 'post'`) plus an `ats_posts` row in that partition. Personal workspaces have their own site-wide daily cap (`POSTS_GLOBAL_DAILY_CAP`), separate from companies' `HIRE_WORKSPACE_DAILY_CAP`.
+- **No contact details.** A post collects no phone or contact method. Its job type, title, description, town and business name may not contain phone numbers, emails or links.
+- **Applications.** Seekers apply on the job's page through `ApplyToJob`, as for Hire jobs. The site's onboarding gate applies. A post takes applications only while it is live in the catalog, not while held for review and not once a moderator removed it. The ATS asks matching (`GET /_internal/listings/live`, the same service-caller allowlist as talent) and fails closed: without `MATCHING_SERVICE_URI`, posts take no applications. The poster gets a "new applicant" message (`MESSAGE_TEMPLATE_ATS_APPLICANT_NEW`: email, or SMS/WhatsApp for a phone-only account, by their profile contact) with a link to `/ats/pipeline/?job=<id>&workspace=<id>`.
+- **In Hire.** The poster is the owner of the personal workspace. They shortlist, reject, hire and schedule interviews (service_calendar) in Stawi CV Hire like any employer, and see only their own workspace. A post's content and listing are changed only through the post RPCs. Hire's `UpdateJob`, `CloseJob`, `PublishJob` and `UnpublishJob` refuse a post (FAILED_PRECONDITION), and `CreateJob` is refused in a personal workspace.
+- **Limits.** `POSTS_PER_POSTER_DAILY` (3), `POSTS_OPEN_MAX` (10), `POSTS_GLOBAL_DAILY_CAP` (500), and 10 edits per post per day. Renewing an expired post counts against the running limit. Posting is **off by default**; set `POSTS_ENABLED=true` in the deploy. While it is off, `GetPostingConfig.enabled=false` and the UI hides every entry point.
+- **Catalog.** Every change goes to the catalog as an `EmployerListingV1` with a `post` object, from the workspace's partition. The catalog holds a first post (`held: new poster review`) or a post whose text looks like a scam (`held: suspected scam (fee|mlm|phone_only)`). Moderators approve with **Unhide** and reject with **Hide** on the admin Jobs page.
+- **Expiry.** The `post-expiry` loop closes posts past `expires_at` every 5 minutes, across all personal workspaces (listing reason `expired`), and messages each poster whose post ends within 48 hours (`MESSAGE_TEMPLATE_POST_EXPIRING`, by profile; once per end time) with `/post-job/?extend=<id>`. Days can be added to a running post at any time, to one awaiting payment, or up to 60 days after expiry.
+
+### Paid posts (owner decision 2026-12-03)
+
+- **Prices** are `ui/data/plans.json` → `posting` (the pricing page and FAQ render it; `pkg/billing` parses it and charges it): one post of 7/14/30 days, packs of 5 and 10 posts of one length at a discount. Product ids: `post_14d`, `post_14d_x5`, …. Change a price by editing that file (one PR; `pkg/billing` tests check it).
+- **Free post.** A poster's first post is free for `freePostDays` (7): once per person, enforced in `ats_post_free_claims` (unique SHA-256 of `profile:`, each verified `email:`/`phone:` and the sign-in `contact:`). Any other post, length or extension is paid.
+- **Flow.** `CreatePost` puts a post up at once when it is the free post or an unused credit (`ats_post_credits`) of that length pays for it. Otherwise the post is stored `closed_reason = 'unpaid'` (off the board) with `pending_prompt_id`, and the response carries the hosted checkout (`pay.stawi.org`, same gateway and payment methods as the seeker products). `RenewMyPost` buys days (credit at once, else checkout), `BuyPostPack` buys a pack alone. A message post that needs paying also gets the checkout link on WhatsApp/SMS (`MESSAGE_TEMPLATE_POST_INTAKE_PAY`).
+- **Payment.** The checkout ledger is `pkg/billing`'s `candidate_checkouts` table in the ATS database (`candidate_id` = poster profile id). `GetPostPayment` (the return page) and the `post-payments` loop (`POST_PAYMENT_RECONCILE_SECONDS`, default 60) poll the checkout; `pkg/billing`'s Activator claims the activation and the ATS grants the credits and spends one on the waiting post: up from payment for its days, or days added to a running post's end. A failed payment leaves the post waiting (pay again with `RenewMyPost`); a failed checkout that settles late still grants its credit.
+- **Config.** `CHECKOUT_SERVICE_URI`, `CHECKOUT_INTERNAL_TOKEN`, `CHECKOUT_PUBLIC_BASE_URL` (the same values as opportunities-matching). Unset: only the free post can be posted; paid choices answer UNAVAILABLE.
+- **Limits.** Posts awaiting payment count only against `WaitingPerPoster` (3), not the daily or site-wide caps, and a post the limits would refuse is refused before any checkout opens. Posts still awaiting payment 7 days after they were made are deleted by the `post-expiry` loop (a payment that settles later still grants its credit).
+- **Refunds** (refund policy, 14 days). The `post-payments` loop asks the checkout every 10 minutes about paid posting checkouts of the last 30 days (`GET /internal/v1/sessions?order_ref=…&include=refunds`) and applies a **full** refund itself; a partial refund is logged for an operator once per amount (`candidate_checkouts.partial_refund_seen`). An operator can also record one: `POST /_admin/posts/refund {"payment_id":"chk_…"}` (admin-role token; `"force": true` for a paid checkout whose activation is stuck — still refused, 409, while an activation holds a live claim). Either way: the ledger row becomes `refunded` first (nothing is granted after), unused credits are withdrawn, then each spent credit is undone in the transaction of its post change: a post it put up comes down (`refunded`); days it added to a running post are taken off (the post comes down if its earlier end has passed). A post that went back up since on another payment (a later run) is left alone; only the credit is withdrawn. `refund_applied_at` is set only when every step succeeded: a refund that failed part way (`refund_applied_at IS NULL` on a `refunded` row) is completed by the next sweep, or by recording it again. Idempotent; a payment still being applied answers 409 (retry in a minute). A credit bought by the checkout a waiting post is paying with is reserved for that post: if that checkout's activation exhausts its retries, its credits stay unusable until the post is purged (a week after its latest checkout) or the payment is refunded — check `CountStuckActivations` / `activation_error` and re-run or refund it.
+- **WhatsApp reminder.** A phone-only poster gets the expiry reminder as the Meta template `stawi_post_expiring` (owner checklist 8.4); it must be approved before paid posts go on.
+- **Schema left for a later migration.** `ats_posts.contact_phone` and `contact_method` are now nullable and unused. `employer_listings.contact_phone` and `contact_method` (default `''`) are no longer written, and the `listing_contact_reveals` table is no longer used. Drop them in a later release once no image that writes them is running:
+
+  ```sql
+  ALTER TABLE ats_posts DROP COLUMN contact_phone, DROP COLUMN contact_method;  -- ATS database
+  ALTER TABLE employer_listings DROP COLUMN contact_phone, DROP COLUMN contact_method;  -- product database
+  DROP TABLE listing_contact_reveals;  -- product database
+  ```
+
+  `GET /opportunities/{slug}/contact`, its caps, `POSTS_CONTACT_REVEALS_PER_DAY`, `POSTS_CONTACT_REVEALS_PER_NETWORK_DAY` and `POSTS_REVEAL_NETWORK_SECRET` are gone; that secret is not needed.
+
+### Job posts by WhatsApp or SMS (`POSTS_INTAKE_ENABLED`, off by default)
+
+People send the Stawi CV number one message with labelled lines (English or Swahili):
+
+```
+KAZI: Mpishi            JOB: Cook
+MJI: Nakuru             TOWN: Nakuru
+MSHAHARA: 15000 kwa mwezi   PAY: 15000 a month
+KUANZA: sasa            START: now
+MAWASILIANO: whatsapp   CONTACT: call / whatsapp / both
+MAELEZO: ...            DETAILS: ...
+```
+
+1. service-notification receives the message, through Meta's webhook (`/notification/whatsapp/receive/notification/{routeID}`) or the SMS gateway. It publishes the message to the queue of the Stawi CV **rx route** as a binary `notificationv1.Notification`.
+2. The ATS subscribes to that queue (`POSTS_INTAKE_QUEUE_URL`, handler `handlers.IntakeHandler`) and parses the message (`pkg/postintake`).
+3. A complete message becomes an `ats_post_drafts` row: the sender's number and a hashed token, valid 24 hours. Only someone signed in with that number can open it. It is personal to the first profile that opens it, not single-use: that profile may reopen it while it is valid. Drafts are deleted 7 days after they expire. A reply carrying `https://stawicv.com/post-job/?draft=<token>` is queued in the outbox and sent on the same channel, in the message's language. An incomplete message that used at least one label gets a how-to reply instead. The limits are 3 a day per number and 500 a day overall. A message with no label (a bare "hi") gets no reply.
+4. The poster opens the link and signs in with the same phone number. `ClaimPostDraft` prefills the form; nothing is published until they submit it with `CreatePost`, which then goes through the normal review hold. The sender's number only proves who may open the draft: it is never carried into the post, and a `CONTACT`/`MAWASILIANO` line is ignored.
+
+Limits: 5 drafts per number per day, 1000 a day site-wide. The redelivery of a message makes no second draft. The reply templates (`MESSAGE_TEMPLATE_POST_INTAKE_LINK`, `_HELP`, English and Swahili, `sms` and `whatsapp` bodies) are ensured at boot when intake is on.
+
+**Platform change required first (service-notification).** Inbound WhatsApp and SMS integrations put the sender's number in `Source.Detail`. But `QueueIn` stores the notification through `models.NotificationFromAPI`, which keeps only the profile and contact ids, and `ToAPI` rebuilds `Source` without the detail. As service-notification is today, the message the ATS receives has no sender, and the ATS drops it with an info log. service-notification must keep the sender's contact detail on inbound notifications and publish it. Then add a contract test that runs a webhook-shaped notification through `NotificationFromAPI` and `ToAPI`. Until then, leave `POSTS_INTAKE_ENABLED=false`.
+
+Give the rx route's queue a max-deliver or dead-letter limit. A database error is retried; a configuration fault is acknowledged and logged as an error.
+
+`POSTS_INTAKE_PARTITION_ID` (optional) drops messages that service-notification tags with another partition.
+
+WhatsApp replies are free-form text. Meta accepts them only within 24 hours of the poster's message, so they rely on the outbox draining promptly.
+
+**Owner setup before turning it on:**
+- A WhatsApp Business Account and Meta app with a dedicated number, Meta business verification, a permanent system-user access token, the phone number id, the app secret and a webhook verify token. These are stored on a service-notification WhatsApp route (settings service) for the Stawi CV partition, with Meta's callback pointed at that route.
+- An `rx` WhatsApp route (and optionally an Africa's Talking SMS rx route on a shortcode or keyword) whose queue URI the ATS consumes (`POSTS_INTAKE_QUEUE_URL`).
+- Replies are sent inside the 24-hour window the poster's own message opened, so no Meta-approved template is needed for them.
+
 ## Makefile
 
 ```bash

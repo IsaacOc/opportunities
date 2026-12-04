@@ -65,6 +65,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
+	"github.com/stawi-opportunities/opportunities/pkg/preferences"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
@@ -189,7 +190,10 @@ func main() {
 		// Requires NOTIFICATION_SERVICE_URI so TemplateSave can run against
 		// the platform.
 		ensureNotificationTemplates(sctx, &cfg)
-		return nil
+		// Monthly seeker plans → service-billing catalog (when configured).
+		// A failure fails the Job: checkout cannot sell a plan billing does
+		// not know.
+		return syncBillingCatalog(sctx, &cfg, dbFn)
 	})
 	if setupmode.ShouldMigrate(&cfg) {
 		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {
@@ -330,6 +334,9 @@ func main() {
 		PassEndingSoon:   cfg.MessageTemplatePassEndingSoon,
 		PassEnded:        cfg.MessageTemplatePassEnded,
 	}
+	// Send asks for a recipient's language only where these templates
+	// have text in it (English otherwise); the catalog says which.
+	notify.RegisterCatalog(notifyTemplates)
 	// Soft ensure at runtime so a missed setup Job can self-heal without
 	// blocking boot. Setup path still fails hard if ensure fails.
 	if notificationCli != nil {
@@ -391,6 +398,12 @@ func main() {
 			ok, err := candidatestore.AcceptsEmail(ctx, sqlDB, candidateID)
 			return err == nil && ok
 		},
+	}
+	// WhatsApp assistant (off unless its flag is on):
+	// apps/matching/cmd/whatsapp.go.
+	waWiring := setupWhatsApp(ctx, svc, &cfg, dbFn, sqlDB, notificationCli, freeGate)
+	if len(waWiring.options) > 0 {
+		svc.Init(ctx, waWiring.options...)
 	}
 	var weekCounter httpv1.WeekCounter
 	if persistStore != nil {
@@ -682,6 +695,9 @@ func main() {
 	// Platform clients for files + profile contacts (same OAuth machinery).
 	// ProfileService is the canonical contact store (email / MSISDN).
 	var cvFiles placement.FileStore = &placement.ArchiveFileStore{Archive: arch}
+	// platformFiles is the files-service store when configured (portfolio
+	// photos use it when matching has no R2 credentials).
+	var platformFiles *placement.FilesServiceStore
 	var contactDir profilecontacts.Directory = profilecontacts.Nil{}
 	if cfg.FileServiceURI != "" || cfg.ProfileServiceURI != "" {
 		platClients, platErr := services.NewClients(ctx, &cfg, services.ClientConfig{
@@ -693,7 +709,8 @@ func main() {
 			log.WithError(platErr).Warn("platform: files/profile client init reported an error")
 		}
 		if platClients != nil && platClients.Files != nil {
-			cvFiles = &placement.FilesServiceStore{Client: platClients.Files}
+			platformFiles = &placement.FilesServiceStore{Client: platClients.Files}
+			cvFiles = platformFiles
 			log.WithField("uri", redact.URL(cfg.FileServiceURI)).Info("placement: CV binaries via platform files service")
 		} else if cfg.FileServiceURI != "" {
 			log.Warn("placement: FILE_SERVICE_URI set but files client unavailable ΓÇö using R2 archive")
@@ -1009,6 +1026,16 @@ func main() {
 	//   POST /billing/webhook          (public)  ΓÇö service-payment callback
 	//   POST /_admin/billing/reconcile (Trustage)ΓÇö reconcile pending checkouts
 	//
+	// Monthly seeker subscriptions in service-billing (BILLING_SUBSCRIPTIONS_URI);
+	// one-time purchases are invoiced there too, so billing issues their receipts.
+	billingSubs, bsErr := newConnectBilling(ctx, &cfg)
+	if bsErr != nil {
+		log.WithError(bsErr).Fatal("billing: subscriptions misconfigured")
+	}
+	var billingInvoices billing.InvoiceCollector
+	if billingSubs != nil {
+		billingInvoices = billingSubs
+	}
 	// Construct the payment gateway from BILLING_SERVICE_URI via
 	// services.NewClients (co-deployed service-payment + service-billing pod,
 	// dialled with the service_payment OAuth audience). When the URI is unset
@@ -1028,10 +1055,12 @@ func main() {
 	billingEnabled := clients != nil && clients.Payment != nil
 	if billingEnabled {
 		billingGateway = billing.NewPaymentGateway(clients.Payment, billing.GatewayOptions{
+			Partition:             billingPartition(&cfg),
 			PublicSiteURL:         cfg.PublicSiteURL,
 			CheckoutServiceURI:    cfg.CheckoutServiceURI,
 			CheckoutInternalToken: cfg.CheckoutInternalToken,
 			CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
+			Invoices:              billingInvoices,
 		})
 		log.WithField("payment_uri", redact.URL(cfg.BillingServiceURI)).
 			WithField("checkout_uri", redact.URL(cfg.CheckoutServiceURI)).
@@ -1041,10 +1070,12 @@ func main() {
 		// Still allow hosted checkout alone when only CHECKOUT_SERVICE_URI is set.
 		if strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
 			billingGateway = billing.NewPaymentGateway(nil, billing.GatewayOptions{
+				Partition:             billingPartition(&cfg),
 				PublicSiteURL:         cfg.PublicSiteURL,
 				CheckoutServiceURI:    cfg.CheckoutServiceURI,
 				CheckoutInternalToken: cfg.CheckoutInternalToken,
 				CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
+				Invoices:              billingInvoices,
 			})
 			billingEnabled = true
 			log.WithField("checkout_uri", redact.URL(cfg.CheckoutServiceURI)).
@@ -1053,6 +1084,17 @@ func main() {
 		} else {
 			log.Warn("billing: BILLING_SERVICE_URI/CHECKOUT_SERVICE_URI unset ΓÇö checkout degraded (plans still served)")
 		}
+	}
+
+	var subscriptionCheckout *billing.SubscriptionCheckout
+	var billingCollection billing.CollectionClient
+	if billingSubs != nil {
+		billingCollection = billingSubs
+		subscriptionCheckout = billing.NewSubscriptionCheckout(billingSubs, billing.NewBindingStore(dbFn), cfg.PublicSiteURL)
+		log.WithField("billing_uri", redact.URL(cfg.BillingSubscriptionsURI)).
+			Info("billing: seeker plans sold as monthly subscriptions in service-billing")
+	} else {
+		log.Info("billing: BILLING_SUBSCRIPTIONS_URI unset — seeker plans sold as one-month passes")
 	}
 
 	// Checkout ledger + activation share one *sql.DB-backed store. When the
@@ -1064,7 +1106,13 @@ func main() {
 	if gdb := dbFn(ctx, false); gdb != nil {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
 			checkoutStore = billing.NewStore(sqlDB)
+			// A second click on Subscribe reopens the open checkout instead
+			// of starting a second billing subscription.
+			subscriptionCheckout.WithPending(checkoutStore)
 			billingActivator = billing.NewActivator(checkoutStore, candidateRepo)
+			if billingSubs != nil {
+				billingActivator = billingActivator.WithSubscriptions(billingSubs, billingSubs, candidateRepo)
+			}
 			// $2 one-time CV ATS report vs matched jobs → email HTML attachment.
 			atsReportDeps := httpv1.ATSReportDeps{
 				DB:            sqlDB,
@@ -1092,13 +1140,37 @@ func main() {
 		log.Fatal("billing: payment gateway enabled but BILLING_WEBHOOK_SECRET is empty ΓÇö refusing to start (the activation webhook would be unauthenticated)")
 	}
 
-	// Public: catalog only (no identity). Checkout and the rest use authMW.
-	mux.HandleFunc("GET /billing/plans", httpv1.PlansHandler())
+	// Payment currency + message language on the caller's own profile
+	// (service-profile, read and written with the caller's token). Without
+	// PROFILE_SERVICE_URI prices follow the country only and
+	// /me/preferences answers 503.
+	var prefs httpv1.CurrencyPreference
+	prefStore := preferences.NewStore(ctx, cfg.ProfileServiceURI)
+	if prefStore != nil {
+		prefs = prefStore
+	} else {
+		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
+	}
+	var prefHandlerStore httpv1.PreferenceStore
+	if prefStore != nil {
+		prefHandlerStore = prefStore
+	}
+	mux.Handle("GET /me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
+	mux.Handle("PUT /me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
+	mux.Handle("GET /api/me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
+	mux.Handle("PUT /api/me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
+
+	// Public: the catalog answers anyone; a signed-in caller's preferred
+	// currency is the default where their country is offered it.
+	mux.Handle("GET /billing/plans", httpmw.OptionalCandidateAuth(authenticator)(
+		httpv1.PlansHandler(httpv1.PlansDeps{Preferences: prefs})))
 	mux.Handle("POST /billing/checkout", authMW(
 		httpv1.CheckoutHandler(httpv1.CheckoutDeps{
-			Gateway:    billingGateway,
-			Store:      checkoutStore,
-			Candidates: candidateRepo,
+			Gateway:       billingGateway,
+			Store:         checkoutStore,
+			Candidates:    candidateRepo,
+			Subscriptions: subscriptionCheckout,
+			Preferences:   prefs,
 		}),
 	))
 	// Status enforces ownership via the stored checkout, so it requires the
@@ -1120,10 +1192,34 @@ func main() {
 	lifecycle := httpv1.BillingLifecycleDeps{
 		Candidates: candidateRepo,
 		Store:      checkoutStore,
+		Collection: billingCollection,
+	}
+	if billingSubs != nil {
+		lifecycle.Invoices = billingSubs
 	}
 	mux.Handle("POST /billing/cancel", authMW(httpv1.CancelHandler(lifecycle)))
+	// A paused subscription (period ended unpaid) pays its outstanding
+	// renewal here and is restored at once.
+	renewDeps := httpv1.RenewDeps{Candidates: candidateRepo}
+	if billingSubs != nil {
+		renewer := &billing.Renewer{
+			Reader:     billingSubs,
+			Collection: billingSubs,
+			Mirror:     candidateRepo,
+			Plans:      billing.NewBindingStore(dbFn),
+			ReturnURL:  subscriptionCheckout.ReturnURL(),
+		}
+		if checkoutStore != nil {
+			renewer.Ledger, renewer.Pending = checkoutStore, checkoutStore
+		}
+		renewDeps.Renewer = renewer
+	}
+	mux.Handle("POST /billing/renew", authMW(httpv1.RenewHandler(renewDeps)))
 	mux.Handle("POST /billing/change-plan", authMW(httpv1.ChangePlanHandler(lifecycle)))
 	mux.Handle("GET /billing/invoices", authMW(httpv1.InvoicesHandler(lifecycle)))
+	// The hosted checkout hands a payer back to pay by card in USD: what to
+	// start for one of their own pending checkouts.
+	mux.Handle("GET /billing/checkout/alternative", authMW(httpv1.CardAlternativeHandler(lifecycle)))
 	// Usage history reuses the same match summarizer as /me/subscription.
 	mux.Handle("GET /billing/usage-history", authMW(httpv1.UsageHistoryHandler(meSubMatches)))
 	// Webhook carries no candidate JWT (the provider can't); it is gated
@@ -1142,6 +1238,16 @@ func main() {
 	if checkoutStore != nil && billingActivator != nil {
 		billingReconciler := billing.NewReconciler(checkoutStore, billingGateway, billingActivator, cfg.BillingReconcileBatch).
 			WithFinalizer(candidateRepo)
+		if billingSubs != nil {
+			billingReconciler = billingReconciler.WithSubscriptionSync(billingSubs, candidateRepo)
+		}
+		if strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
+			// Refunds of seeker plan payments (passes and subscriptions)
+			// end the paid period: checkout's ?include=refunds signal.
+			refundReader := billing.NewHTTPCheckoutClient(cfg.CheckoutServiceURI, cfg.CheckoutInternalToken, cfg.CheckoutPublicBaseURL)
+			billingReconciler = billingReconciler.WithRefundWatch(refundReader, checkoutStore, candidateRepo, billingCollection).
+				WithRefundEventGrace(cfg.BillingRefundEventGrace)
+		}
 		mux.Handle("POST /_admin/billing/reconcile", httpmw.RequireAdmin(adminAuth, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			res, recErr := billingReconciler.Run(r.Context())
 			if recErr != nil {
@@ -1154,6 +1260,33 @@ func main() {
 		})))
 	} else {
 		log.Warn("_admin/billing/reconcile: store/activator unavailable; reconcile route not registered")
+	}
+
+	// Billing subscription lifecycle events (activated, billed,
+	// payment_failed, past_due, cancelled) → candidate_profiles.
+	if billingSubs != nil && strings.TrimSpace(cfg.BillingLifecycleQueueURI) != "" {
+		lifecycleHandler := &billing.LifecycleHandler{
+			Mirror:     candidateRepo,
+			Plans:      billing.NewBindingStore(dbFn),
+			Collection: billingSubs,
+			ReturnURL:  subscriptionCheckout.ReturnURL(),
+		}
+		if checkoutStore != nil {
+			lifecycleHandler.Ledger = checkoutStore
+		}
+		tenantID, partitionID := cfg.BillingPartition()
+		lifecycleHandler.Partition = billing.Partition{TenantID: tenantID, PartitionID: partitionID}
+		if notificationCli != nil {
+			// Without a notification client no reminder is sent (and the
+			// event is not redelivered forever).
+			lifecycleHandler.Remind = adminv1.RenewalPayReminder(adminv1.NotifySender(notificationCli),
+				notifyTemplates, cfg.PublicSiteURL)
+		}
+		svc.Init(ctx, frame.WithRegisterSubscriber(cfg.BillingLifecycleQueueName, cfg.BillingLifecycleQueueURI, lifecycleHandler))
+		log.WithField("queue", cfg.BillingLifecycleQueueName).WithField("uri", redact.URL(cfg.BillingLifecycleQueueURI)).
+			Info("billing: subscription lifecycle consumer enabled")
+	} else if billingSubs != nil {
+		log.Warn("billing: BILLING_LIFECYCLE_QUEUE_URI unset — subscriptions are mirrored by the reconciler only")
 	}
 
 	// One-month passes never renew on their own: Trustage fires this hourly
@@ -1355,6 +1488,22 @@ func main() {
 		cfg.GetResourceAudience(), httpv1.TalentSearchHandler(sqlDB)))
 	mux.Handle("GET /_internal/talent/consent", httpmw.RequireServiceCaller(authenticator, talentCallers,
 		cfg.GetResourceAudience(), httpv1.TalentConsentHandler(sqlDB)))
+	// The ATS (a talent caller) asks whether a free post is live before it
+	// takes an application to it.
+	mux.Handle("GET /_internal/listings/live", httpmw.RequireServiceCaller(authenticator, talentCallers,
+		cfg.GetResourceAudience(), httpv1.ListingLiveHandler(sqlDB)))
+
+	// Portfolio ("My work"): seeker photos, past work and links. Photos are
+	// private: served only through signed URLs handed to the owner and,
+	// via the ATS (which checks the application and its consent), to
+	// employers the seeker applied to.
+	httpv1.PortfolioRoutes{
+		Seeker: authMW,
+		Internal: func(h http.Handler) http.Handler {
+			return httpmw.RequireServiceCaller(authenticator, talentCallers, cfg.GetResourceAudience(), h)
+		},
+		Admin: func(h http.Handler) http.Handler { return httpmw.RequireAdmin(adminAuth, h) },
+	}.Register(mux, newPortfolioService(ctx, &cfg, dbFn, platformFiles))
 
 	// definitions.changed.v1 broadcast ΓÇö invalidates the loader cache
 	// and live-rebuilds the kind registry on admin edits. Registered as
@@ -1388,7 +1537,8 @@ func main() {
 			return meV1.ReembedCandidate(ctx, reembedDeps, candidateID)
 		},
 	}
-	loops := append(backgroundLoops,
+	loops := append(backgroundLoops, waWiring.loops...)
+	loops = append(loops,
 		matchAlerts.Loop(time.Minute),
 		placementReembed.Loop(time.Minute),
 		// CV sectioning jobs whose queue retries ran out stay processing;
@@ -1823,5 +1973,6 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		ATSApplicationUpdated: cfg.MessageTemplateATSApplicationUpdated,
 		ATSWorkspaceInvite:    cfg.MessageTemplateATSWorkspaceInvite,
 		ATSInterviewProposed:  cfg.MessageTemplateATSInterviewProposed,
+		ATSApplicantNew:       cfg.MessageTemplateATSApplicantNew,
 	}
 }

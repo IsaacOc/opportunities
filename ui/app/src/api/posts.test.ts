@@ -1,0 +1,282 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const fetchMock = vi.fn();
+vi.mock('@/auth/runtime', () => ({ authRuntime: () => ({ fetch: fetchMock }) }));
+
+import {
+  CONFIG_DEFAULTS,
+  fetchPostStatuses,
+  postStatusPath,
+  postsApi,
+  toConfig,
+  toPayment,
+  toPost,
+  toRpcError,
+} from './posts';
+
+afterEach(() => fetchMock.mockReset());
+
+describe('toRpcError', () => {
+  it('reads the Connect code from the body', () => {
+    const e = toRpcError(new Error('API 429: {"code":"resource_exhausted","message":"3 per day"}'));
+    expect([e.code, e.message, e.status]).toEqual(['resource_exhausted', '3 per day', 429]);
+  });
+  it('falls back to the status for non-Connect bodies', () => {
+    expect(toRpcError(new Error('API 404: 404 page not found')).code).toBe('not_found');
+    expect(toRpcError(new Error('API 502: <html>')).code).toBe('internal');
+    expect(toRpcError(new Error('API 404: {"error":{"code":"not_available"}}')).code).toBe(
+      'not_found'
+    );
+  });
+  it('treats no answer as unavailable', () => {
+    expect(toRpcError(new TypeError('Failed to fetch')).code).toBe('unavailable');
+    expect(toRpcError(Object.assign(new Error('x'), { code: 'OFFLINE' })).code).toBe('unavailable');
+  });
+});
+
+describe('wire mapping', () => {
+  it('fills zero values protojson leaves out and parses int64 strings', () => {
+    const p = toPost({ id: 'p1', pay: { min: '8000', max: '10000', period: 'month' } });
+    expect(p.pay).toEqual({ min: 8000, max: 10000, currency: '', period: 'month' });
+    expect(p.status).toBe('open');
+    expect(p.renewable).toBe(false);
+    expect(p.workspaceId).toBe('');
+    expect(p.free).toBe(false);
+    expect(p.pendingPaymentId).toBe('');
+    expect(
+      toPost({ free: true, pendingPaymentId: 'pay_1', status: 'awaiting_payment' })
+    ).toMatchObject({ free: true, pendingPaymentId: 'pay_1', status: 'awaiting_payment' });
+  });
+  it('keeps the personal workspace and drops anything contact-shaped', () => {
+    const p = toPost({ id: 'p1', workspaceId: 'ws-me', contactPhone: '+254712345678' });
+    expect(p.workspaceId).toBe('ws-me');
+    expect(JSON.stringify(p)).not.toContain('254712345678');
+    expect(toConfig({ enabled: true, workspaceId: 'ws-me' }).workspaceId).toBe('ws-me');
+  });
+  it('uses the server defaults when the config leaves limits out', () => {
+    expect(toConfig({})).toMatchObject({ enabled: false, ...CONFIG_DEFAULTS, workspaceId: '' });
+    expect(toConfig({ enabled: true, durationDays: [14, 30], descriptionMin: 30 })).toMatchObject({
+      enabled: true,
+      durationDays: [14, 30],
+      descriptionMin: 30,
+    });
+    expect(CONFIG_DEFAULTS).toMatchObject({ durationDays: [7, 14, 30], defaultDurationDays: 7 });
+  });
+  it('reads the free post, prices and paid posts left (ints as numbers or strings)', () => {
+    const c = toConfig({
+      enabled: true,
+      freePostAvailable: true,
+      freePostDays: 7,
+      prices: [
+        { productId: 'post_7d', days: 7, posts: 1, usdCents: 500 },
+        { productId: 'post_14d_x5', days: '14', posts: '5', usdCents: '3400', discountPercent: 15 },
+        { productId: '', days: 7, usdCents: 500 },
+      ],
+      credits: [{ days: 14, count: 2 }, { days: 30 }],
+    });
+    expect(c.freePostAvailable).toBe(true);
+    expect(c.freePostDays).toBe(7);
+    expect(c.prices).toEqual([
+      {
+        productId: 'post_7d',
+        days: 7,
+        posts: 1,
+        usdCents: 500,
+        discountPercent: 0,
+        amountMinor: 0,
+        currency: '',
+        display: '',
+      },
+      {
+        productId: 'post_14d_x5',
+        days: 14,
+        posts: 5,
+        usdCents: 3400,
+        discountPercent: 15,
+        amountMinor: 0,
+        currency: '',
+        display: '',
+      },
+    ]);
+    expect(c.credits).toEqual([{ days: 14, count: 2 }]);
+    expect(toConfig({ enabled: true })).toMatchObject({
+      freePostAvailable: false,
+      freePostDays: 7,
+      prices: [],
+      credits: [],
+      currency: 'USD',
+      usdCard: false,
+    });
+  });
+  it('reads local prices (int64 amount_minor as a string) and the USD card option', () => {
+    const c = toConfig({
+      enabled: true,
+      currency: 'KES',
+      usdCard: true,
+      prices: [
+        {
+          productId: 'post_7d',
+          days: 7,
+          posts: 1,
+          usdCents: 500,
+          amountMinor: '65000',
+          currency: 'KES',
+          display: 'KES 650',
+        },
+      ],
+    } as Parameters<typeof toConfig>[0]);
+    expect(c).toMatchObject({ currency: 'KES', usdCard: true });
+    expect(c.prices[0]).toMatchObject({ amountMinor: 65000, currency: 'KES', display: 'KES 650' });
+    expect(
+      toPayment({ redirectUrl: 'https://pay.test/1', amountMinor: '65000', currency: 'KES' })
+    ).toMatchObject({ amountMinor: 65000, currency: 'KES', display: '' });
+  });
+  it('reads a checkout only when there is somewhere to go', () => {
+    expect(toPayment(undefined)).toBeNull();
+    expect(toPayment({ paymentId: 'pay_1' })).toBeNull();
+    expect(
+      toPayment({
+        paymentId: 'pay_1',
+        redirectUrl: 'https://pay.test/c/1',
+        usdCents: 800,
+        days: 14,
+      })
+    ).toEqual({
+      paymentId: 'pay_1',
+      productId: '',
+      redirectUrl: 'https://pay.test/c/1',
+      usdCents: 800,
+      days: 14,
+      posts: 1,
+      amountMinor: 0,
+      currency: '',
+      display: '',
+    });
+  });
+});
+
+describe('postsApi', () => {
+  it('posts Connect JSON to the ATS with the idempotency key', async () => {
+    fetchMock.mockResolvedValue({ post: { id: 'p9', occupation: 'Cook' } });
+    const { post: p, payment } = await postsApi.createPost(
+      {
+        occupation: 'Cook',
+        description: 'd',
+        town: 't',
+        country: 'KE',
+      },
+      7,
+      'key-1'
+    );
+    expect(p.id).toBe('p9');
+    expect(payment).toBeNull();
+    const [path, init] = fetchMock.mock.calls[0]!;
+    expect(path).toBe('/ats/ats.v1.AtsService/CreatePost');
+    expect(init.method).toBe('POST');
+    expect(init.headers).toMatchObject({
+      'Connect-Protocol-Version': '1',
+      'Idempotency-Key': 'key-1',
+    });
+    expect(JSON.parse(init.body)).toMatchObject({
+      duration_days: 7,
+      post: { occupation: 'Cook' },
+    });
+    expect(JSON.parse(init.body)).not.toHaveProperty('draft_token');
+  });
+
+  it('sends the draft token and returns the checkout of a post that waits for payment', async () => {
+    fetchMock.mockResolvedValue({
+      post: { id: 'p9', status: 'awaiting_payment', pendingPaymentId: 'pay_1' },
+      payment: {
+        paymentId: 'pay_1',
+        productId: 'post_14d',
+        redirectUrl: 'https://pay.test/1',
+        usdCents: 800,
+        days: 14,
+        posts: 1,
+      },
+    });
+    const r = await postsApi.createPost(
+      { occupation: 'Cook', description: 'd', town: 't', country: 'KE' },
+      14,
+      'key-2',
+      'dr_token123'
+    );
+    expect(r.post.status).toBe('awaiting_payment');
+    expect(r.payment).toMatchObject({ paymentId: 'pay_1', redirectUrl: 'https://pay.test/1' });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toMatchObject({
+      duration_days: 14,
+      draft_token: 'dr_token123',
+    });
+  });
+
+  it('adds days, buys a pack and reads a payment', async () => {
+    fetchMock.mockResolvedValueOnce({ post: { id: 'p1' } });
+    expect((await postsApi.renewMyPost('p1', 30)).payment).toBeNull();
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ id: 'p1', duration_days: 30 });
+
+    fetchMock.mockResolvedValueOnce({
+      payment: { paymentId: 'pay_2', redirectUrl: 'https://pay.test/2', posts: 5 },
+    });
+    expect(await postsApi.buyPostPack('post_14d_x5')).toMatchObject({
+      paymentId: 'pay_2',
+      posts: 5,
+    });
+    expect(fetchMock.mock.calls[1]![0]).toBe('/ats/ats.v1.AtsService/BuyPostPack');
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toEqual({ product_id: 'post_14d_x5' });
+
+    fetchMock.mockResolvedValueOnce({ status: 'paid', productId: 'post_14d', postId: 'p1' });
+    expect(await postsApi.getPostPayment('pay_2')).toEqual({
+      status: 'paid',
+      productId: 'post_14d',
+      postId: 'p1',
+    });
+    expect(JSON.parse(fetchMock.mock.calls[2]![1].body)).toEqual({ payment_id: 'pay_2' });
+    // Unknown or missing status: still waiting.
+    fetchMock.mockResolvedValueOnce({});
+    expect((await postsApi.getPostPayment('pay_2')).status).toBe('pending');
+  });
+
+  it('follows next_page_token for my posts', async () => {
+    fetchMock
+      .mockResolvedValueOnce({ posts: [{ id: 'a' }], nextPageToken: 't2' })
+      .mockResolvedValueOnce({ posts: [{ id: 'b' }] });
+    expect((await postsApi.listMyPosts()).map((p) => p.id)).toEqual(['a', 'b']);
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toMatchObject({ page_token: 't2' });
+  });
+
+  it('claims a draft by token', async () => {
+    fetchMock.mockResolvedValue({
+      post: { occupation: 'Cook' },
+      expiresAt: '2026-12-03T10:00:00Z',
+    });
+    const r = await postsApi.claimPostDraft('dr_token123');
+    expect(r.post.occupation).toBe('Cook');
+    expect(r.expiresAt).toBe('2026-12-03T10:00:00Z');
+    const [path, init] = fetchMock.mock.calls[0]!;
+    expect(path).toBe('/ats/ats.v1.AtsService/ClaimPostDraft');
+    expect(JSON.parse(init.body)).toEqual({ token: 'dr_token123' });
+  });
+
+  it('throws RpcError', async () => {
+    fetchMock.mockRejectedValue(
+      new Error('API 412: {"code":"failed_precondition","message":"off"}')
+    );
+    await expect(postsApi.getPostingConfig()).rejects.toMatchObject({
+      code: 'failed_precondition',
+    });
+  });
+});
+
+describe('post status', () => {
+  it('keeps the gateway prefix and asks in batches of 50', async () => {
+    expect(postStatusPath(['a', 'b c'])).toBe('/opportunities/posts/status?ids=a,b%20c');
+    fetchMock.mockResolvedValue({ posts: [{ id: 'x', slug: 's', state: 'live', reveals: 2 }] });
+    const ids = Array.from({ length: 51 }, (_, i) => `id${i}`);
+    const out = await fetchPostStatuses(ids);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // An older api's "reveals" count is not kept.
+    expect(out[0]).toEqual({ id: 'x', slug: 's', state: 'live' });
+    expect(await fetchPostStatuses([])).toEqual([]);
+  });
+});

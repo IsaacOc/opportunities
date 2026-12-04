@@ -508,7 +508,8 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   Khan University forbid reuse, WHO and FAO allow only non-commercial use,
   and Equity Bank's board answers the bot with an Incapsula challenge).
 - PDF adverts are crawled by the `pdf_adverts` engine (below): the DPSA
-  weekly circular and Kenyatta National Hospital first; design notes in
+  weekly circular, Kenyatta National Hospital, and the Nandi and Meru
+  county public service boards; design notes in
   [pdf-adverts-design.md](./pdf-adverts-design.md).
 
 ## Engines only (code)
@@ -613,7 +614,11 @@ a seed.
 - **Discovery.** `discover` is a chain of hops from the index: each hop
   keeps the first `max` links (page order, newest first on every index
   seen) matching `link_pattern` and not `exclude`, matched on the unescaped
-  URL. DPSA: index → the four newest circular pages (a missed week is still read) → each circular's
+  URL. A link is an anchor or an embedded document (`object`, `embed`,
+  `iframe`: Meru shows its PDFs in the page), resolved against the page's
+  `<base href>`; `scope` (a CSS selector) limits a hop to part of a page
+  (Nandi's current-adverts tab). DPSA: index → the four newest circular
+  pages (a missed week is still read) → each circular's
   consolidated PDF. At most 12 documents a pass; a cursor naming a document
   the last hop could not have chosen is not followed.
 - **Parsing.** Each document is downloaded (20 MB cap, `%PDF-` checked),
@@ -624,8 +629,12 @@ a seed.
   headers, footers and part headings, `start` and `tail` bound the posts
   (the tail is the document's how-to-apply), `sections` mark employer
   sections (DPSA annexures, and departments inside a provincial annexure,
-  which keep the annexure's fields they do not restate), `post.pattern`
-  (group `number`) marks each post and `labels` split it into fields. A
+  which keep the annexure's fields they do not restate; `prefix` names
+  the county), `post.pattern` (group `number`) marks each post
+  (`not_heading` drops a numbered department heading, `per_section` keys
+  numbers that restart in every department by the department's name, so a
+  re-upload with the departments reordered keeps its keys) and `labels` split it into
+  fields. A
   closing date comes from the post, else its section, else the document
   (`closing_date`). The parser is rule-based and deterministic: no model
   output decides a post.
@@ -661,7 +670,10 @@ a seed.
   uploads use the same child with their own limits (10 s CPU, 20 s wall).
 - **Metrics.** `crawl.pdf_adverts.documents.total{profile,outcome}` and
   `crawl.pdf_adverts.posts.total{profile,outcome}`; a profile whose
-  documents end `no_posts` has drifted from its layout.
+  documents end `no_posts` has drifted from its layout. A pass whose index
+  yields no document counts `index_empty` and logs a warning: either nothing
+  is up or a hop stopped matching (Nandi's `scope` is a page-builder
+  element id), so a profile that keeps reporting it needs a look.
 - **Frontier.** Leave `frontier_enabled` off.
 
 ## Recipes (generic engine + per-source data)
@@ -738,6 +750,10 @@ Because an unchanged listing is never re-fanned, a change to the matching rules 
 
 Board recipes are templates in `pkg/sourcediscovery/recipes/`. The source gets its own copy, recorded as model `discovery:<platform>`, so a seed reload never replaces it. SmartRecruiters is deliberately absent, because the robots.txt of `api.smartrecruiters.com` disallows every agent except LinkedInBot.
 
+**Employer career sites** (`discovered_by=sitemap_jsonld`). Candidate hosts come from two places. The first is Common Crawl queries on African country domains (`*.ke`, `*.ug`, `*.tz`, ... East Africa first) filtered to career-page URLs (`/careers`, `/jobs`, `/vacancies`, ...), reading a few random index pages per domain per run. The second is a curated list in `definitions/discovery/employers.json`. Hosts of job boards and ATSs are left out. For each host, discovery reads the `Sitemap:` lines of its robots.txt (or `/sitemap.xml`, `/sitemap_index.xml` or `/wp-sitemap.xml`), job sitemaps first, collects job-page URLs and reads a few of them spread across the list. A host qualifies when at least two pages carry schema.org JobPosting JSON-LD and most of the postings are in Africa; a posting with no country takes the country of its domain. It also has to pass a terms check. The checker reads `/terms`, `/terms-of-use`, `/terms-and-conditions` and similar pages (each subject to robots.txt), and a sentence that names scraping, crawling, spiders, robots, data mining or automated access together with a prohibition counts as "terms forbid". Such a site is not proposed, and the run's `terms_forbidden` count records it. Otherwise the verdict (`no_restriction`, or `not_found` when no terms page was found) is stored as evidence. Qualifying hosts are proposed as `sitemap` sources.
+
+**Scheduled job.** Trustage `definitions/trustage/sources-discovery.json` POSTs `/admin/sources/discovery/run` on the crawler daily at 01:37 UTC. The endpoint answers 202 at once and wakes the crawler's `source-discovery` background loop, which does one run at a time; a request that arrives while a run is waiting is coalesced. Each run does a bounded, randomly picked slice of the work so that successive runs cover everything: `SOURCE_DISCOVERY_PLATFORMS_PER_RUN` (3) ATS platforms with up to `SOURCE_DISCOVERY_MAX_TENANTS` (100) boards each, `SOURCE_DISCOVERY_EA_TLDS_PER_RUN` (2) East African and `SOURCE_DISCOVERY_OTHER_TLDS_PER_RUN` (1) other country domains, and up to `SOURCE_DISCOVERY_MAX_SITES` (150) employer sites. Politeness: Common Crawl requests are spaced `SOURCE_DISCOVERY_CC_INTERVAL` (3s) apart, and every other host `SOURCE_DISCOVERY_HOST_INTERVAL` (2s) apart; the run also honours each host's Crawl-delay. `SOURCE_DISCOVERY_ENABLED=false` turns the endpoint into a no-op. The run summary (candidates and proposals by country and `discovered_by`) is logged, and the endpoint's answer shows the previous run's report. Metrics are `source_discovery.runs.total{outcome}`, `cc_requests.total{status}`, `sampled.total{platform,outcome}` and `proposed.total{discovered_by}`.
+
 Run it by hand with `go run ./cmd/ats-tenants -platform workable,recruitee -out candidates.json`. That prints the candidates and their evidence; `-insert` with `DATABASE_URL` inserts them for review, and `-format tokens` prints the tenant tokens only.
 
 ## Admin
@@ -754,6 +770,7 @@ Recipe tab: edit JSON, live dry-run, activate, history/rollback, queue AI genera
 | crawl-runs-sweep | Resume/fail stuck runs |
 | crawl-watchdog | Stall detection |
 | sources-recipe-backfill | Queue recipe generation for HTML boards |
+| sources-discovery | Daily: propose ATS boards and employer career sites (paused, pending review) |
 
 ## Related
 

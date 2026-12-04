@@ -3,6 +3,7 @@ import {
   SITE_NAME,
   buildJobPosting,
   buildMeta,
+  applyPanelHtml,
   escapeHtml,
   headTags,
   isExpired,
@@ -476,5 +477,122 @@ describe('source credit (RemoteOK and Jobicy terms)', () => {
     const himalayas = snap({ apply_url: 'https://himalayas.app/companies/acme/jobs/dev' });
     expect(redistributionForbidden(himalayas)).toBe(true);
     expect(redistributionForbidden(snap({ source_credit: remoteok }))).toBe(false);
+  });
+});
+
+describe('free posts (apply_channel stawi_post)', () => {
+  const PHONE = '+254712345678';
+  const post = (over: Partial<JobSnapshot> = {}) =>
+    snap({
+      slug: 'house-help-kisumu-ab12cd34',
+      title: 'House help',
+      issuing_entity: '',
+      apply_url: 'https://stawicv.com/jobs/house-help-kisumu-ab12cd34/#apply',
+      amount_min: 8000,
+      amount_max: 10000,
+      currency: 'KES',
+      attributes: {
+        apply_channel: 'stawi_post',
+        poster: 'household',
+        salary_period: 'month',
+        start_date: '2026-12-05',
+        employer_verified: false,
+        employment_type: 'full_time',
+      },
+      ...over,
+    });
+
+  it('a household post has no JobPosting (no hiring organisation)', () => {
+    expect(ld(post())).toBeNull();
+    // Even if a name slipped into issuing_entity.
+    expect(ld(post({ issuing_entity: 'Household' }))).toBeNull();
+  });
+
+  it('a business post has JobPosting with the business, pay per period, no apply action and no phone', () => {
+    const out = ld(
+      post({
+        issuing_entity: 'Mama Njeri Salon',
+        attributes: { ...post().attributes, poster: 'business', contact_phone: PHONE },
+      })
+    );
+    expect(out).not.toBeNull();
+    expect(out!.hiringOrganization).toEqual({ '@type': 'Organization', name: 'Mama Njeri Salon' });
+    expect(out!.baseSalary).toMatchObject({ currency: 'KES', value: { unitText: 'MONTH' } });
+    expect(out!.potentialAction).toBeUndefined();
+    const text = JSON.stringify(out);
+    expect(text).not.toContain('712345678');
+    expect(text).not.toMatch(/tel:|wa\.me/);
+  });
+
+  it('renders an apply panel that asks to sign in, with no contact UI and nothing external', () => {
+    const html = renderArticle(
+      post({ attributes: { ...post().attributes, contact_phone: PHONE } }),
+      '<p>Cook and clean.</p>',
+      NOW
+    );
+    expect(html).toContain('<div data-slot="apply"><section id="apply"');
+    expect(html).toContain('Apply for this job');
+    expect(html).toContain('Posted by a household');
+    expect(html).toContain('Sign in to apply');
+    expect(html).toContain('/login/?next=%2Fjobs%2Fhouse-help-kisumu-ab12cd34%2F%23apply');
+    expect(html).toContain('Never pay to get a job');
+    expect(html).toContain('<dt class="text-sm font-semibold text-secondary">Start</dt>');
+    expect(html).toContain('5 Dec 2026');
+    expect(html).toContain('KES 8,000–10,000/month');
+    // The phone bar and the desktop card point at the panel.
+    expect(html.match(/href="#apply"[^>]*data-testid="apply-in-site"/g)).toHaveLength(2);
+    // The panel comes after the description.
+    expect(html.indexOf('id="apply"')).toBeGreaterThan(html.indexOf('Cook and clean.'));
+    expect(html).not.toContain('712345678');
+    expect(html).not.toMatch(/tel:|wa\.me|Apply on|#contact|data-slot="contact"|phone number/i);
+  });
+
+  it('an expired post takes no applications', () => {
+    const html = applyPanelHtml(post(), true);
+    expect(html).toContain('no longer taking applications');
+    expect(html).not.toContain('Sign in to apply');
+    const article = renderArticle(post({ deadline: '2026-11-01T00:00:00Z' }), '<p>x</p>', NOW);
+    expect(article).not.toContain('data-testid="apply-in-site"');
+  });
+
+  it('names a business poster', () => {
+    expect(
+      applyPanelHtml(
+        post({ issuing_entity: 'Duka <b>Bora</b>', attributes: { ...post().attributes, poster: 'business' } }),
+        false
+      )
+    ).toContain('Posted by Duka &lt;b&gt;Bora&lt;/b&gt;');
+  });
+});
+
+describe('Hire jobs (apply_channel stawi_hire)', () => {
+  const hire = () =>
+    snap({
+      slug: 'nurse-nairobi-ff00aa11',
+      title: 'Nurse',
+      issuing_entity: 'Afya Clinic',
+      apply_url: 'https://stawicv.com/jobs/nurse-nairobi-ff00aa11/#apply',
+      attributes: { apply_channel: 'stawi_hire', ats_job_id: 'job_1', employer_verified: true },
+    });
+
+  it('applies on the page: an apply panel, no outside apply link, no poster line or safety note', () => {
+    const html = renderArticle(hire(), '<p>Care for patients.</p>', NOW);
+    expect(html).toContain('id="apply"');
+    expect(html).toContain('Sign in to apply');
+    expect(html).toContain('/login/?next=%2Fjobs%2Fnurse-nairobi-ff00aa11%2F%23apply');
+    expect(html).not.toContain('Apply on stawicv.com');
+    expect(html).not.toContain('?apply=1');
+    expect(html).not.toContain('Posted by');
+    expect(html).not.toContain('Never pay');
+  });
+
+  it('other jobs keep the outside apply link and no panel', () => {
+    const html = renderArticle(
+      snap({ slug: 'dev-x', title: 'Developer', issuing_entity: 'Acme', apply_url: 'https://acme.example/jobs/1' }),
+      '<p>Code.</p>',
+      NOW
+    );
+    expect(html).not.toContain('data-slot="apply"');
+    expect(html).toContain('Apply on acme.example');
   });
 });

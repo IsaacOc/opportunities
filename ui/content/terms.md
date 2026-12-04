@@ -4,10 +4,11 @@ seoTitle: "Terms of use · {brand}"
 description: "The terms for using {brand}: accounts, plans and payment, listings from other sites, and acceptable use."
 ---
 
-_Last updated: April 2026._
+_Last updated: 3 December 2026._
 
 These terms govern your use of {{< brand >}} ("the Service"), operated by
-Stawi ("we", "us"). By using the Service, you agree to them.
+Stawi Labs Limited, trading as Stawi ("Stawi", "we", "us"). By using the
+Service, you agree to them.
 
 ## What we do
 
@@ -39,26 +40,51 @@ You agree not to:
 
 We may suspend or terminate accounts that violate these rules.
 
-## Subscriptions
+## Plans, payment and refunds
 
 - Free accounts remain free, with no hidden charges.
-- Paid plans are one-month passes, paid in advance through our payment
-  partner. A pass does not renew automatically and we never charge you
-  again unless you buy another month.
-- You can buy the next month in the last 7 days of a pass; it starts
-  when the current pass ends. We email a reminder before a pass ends,
-  which you can turn off from your dashboard. You keep access until the
-  end of the pass you paid for; we do not pro-rate refunds.
+- Paid products and their current prices are on the
+  [pricing page](/pricing/): the Starter plan, a monthly subscription
+  at {{< plan-price "starter" >}} a month, and the one-time CV ATS report at
+  {{< plan-price "ats_report" >}}. Prices are listed in US dollars. In
+  Kenya, Nigeria, Ghana, Uganda and South Africa you are charged the
+  price in your local currency that checkout shows before you pay. All
+  prices are paid in advance.
+- Card and mobile money payments are collected by Stawi Labs Limited
+  through our payment partner. We never see or store your full card
+  details.
+- The Starter plan renews every month until you cancel. Where a
+  payment can be taken automatically (for example a saved card), we
+  charge it on the renewal date. Where it cannot (for example mobile
+  money), we email you a reminder with a link to pay for the next
+  month.
+- You can cancel any time from your dashboard (Settings, Subscription,
+  "Cancel renewal"). Cancelling stops future renewals: you keep access
+  until the end of the month you already paid for and we do not charge
+  you again.
+- A one-month pass bought before the monthly subscription started ends
+  on its end date and does not renew.
+- **14-day money-back guarantee.** You can ask for a full refund of any
+  payment, your first purchase or any later one, within 14 days of
+  that payment, without giving a reason. After 14 days you keep access
+  until the end of the month you paid for and we do not refund it, in
+  full or pro rata, except where a fault on our side stopped the paid
+  service or consumer law gives you more. The guarantee does not depend
+  on whether you found a job.
+- How to ask for a refund and how card and mobile money refunds are
+  paid are set out in our [Refund Policy](/refunds/), which forms part
+  of these terms.
 
 ## Intellectual property
 
-The Service, its branding, and its original content are owned by Stawi.
+The Service, its branding, and its original content are owned by Stawi
+Labs Limited.
 Job listings remain the property of the posting employer. You may view
 and share them for personal job-search purposes.
 
 ## Limitation of liability
 
-To the fullest extent permitted by law, Stawi is not liable for indirect,
+To the fullest extent permitted by law, Stawi Labs Limited is not liable for indirect,
 incidental, or consequential damages arising out of your use of the
 Service, including loss of opportunity, revenue, or data.
 
@@ -82,4 +108,4 @@ acceptance.
 
 ## Contact
 
-[hello@stawicv.com](mailto:hello@stawicv.com).
+Stawi Labs Limited · [hello@stawicv.com](mailto:hello@stawicv.com).

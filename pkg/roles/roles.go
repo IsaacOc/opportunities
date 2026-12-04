@@ -48,6 +48,10 @@ var groups = []group{
 	{en: "teacher", sw: "mwalimu", aliases: []string{"walimu"}},
 	{en: "nurse", sw: "muuguzi", aliases: []string{"wauguzi"}},
 	{en: "doctor", sw: "daktari", aliases: []string{"madaktari"}},
+	{en: "soldier", sw: "mwanajeshi", aliases: []string{"wanajeshi"}},
+	{en: "police officer", sw: "polisi", aliases: []string{"police constable", "policeman", "policewoman"}},
+	{en: "seafarer", sw: "baharia", aliases: []string{"mabaharia", "seaman", "seamen"}},
+	{en: "pilot", sw: "rubani", aliases: []string{"marubani"}},
 }
 
 // Occupations returns every occupation's names, its English name first
@@ -185,4 +189,23 @@ func Equivalents(title string) []string {
 		}
 	}
 	return out
+}
+
+// Canonical returns the usual English name of the occupation text names,
+// written as a title, when text is just that occupation in any of its
+// names ("mpishi" → "Cook", "Askari" → "Security guard"); ok is false for
+// anything else.
+func Canonical(text string) (string, bool) {
+	tw := strings.Join(words(text), " ")
+	if tw == "" {
+		return "", false
+	}
+	for _, g := range groups {
+		for _, t := range g.terms() {
+			if strings.Join(words(t), " ") == tw {
+				return strings.ToUpper(g.en[:1]) + g.en[1:], true
+			}
+		}
+	}
+	return "", false
 }

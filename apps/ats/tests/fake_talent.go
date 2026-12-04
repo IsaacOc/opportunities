@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -45,4 +46,74 @@ func (f *FakeTalent) ConsentedAt(_ context.Context, profileID string) (*time.Tim
 		return nil, nil
 	}
 	return &t, nil
+}
+
+// FakePortfolios stands in for matching's /_internal/portfolio: it records
+// which profiles were asked for.
+type FakePortfolios struct {
+	mu     sync.Mutex
+	byID   map[string]*models.Portfolio
+	Asked  []string
+	Failed error
+}
+
+func NewFakePortfolios() *FakePortfolios {
+	return &FakePortfolios{byID: map[string]*models.Portfolio{}}
+}
+
+// Set stores a profile's portfolio.
+func (f *FakePortfolios) Set(profileID string, p *models.Portfolio) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.byID[profileID] = p
+}
+
+func (f *FakePortfolios) Portfolio(_ context.Context, profileID string) (*models.Portfolio, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Asked = append(f.Asked, profileID)
+	if f.Failed != nil {
+		return nil, f.Failed
+	}
+	if p, ok := f.byID[profileID]; ok {
+		return p, nil
+	}
+	return &models.Portfolio{}, nil
+}
+
+// FakeCatalog stands in for matching's listing state: every listing is
+// live unless Hide marks it held or removed.
+type FakeCatalog struct {
+	mu      sync.Mutex
+	hidden  map[string]bool
+	failing map[string]bool
+}
+
+// Hide makes id not live (held for review, removed, expired).
+func (f *FakeCatalog) Hide(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.hidden == nil {
+		f.hidden = map[string]bool{}
+	}
+	f.hidden[id] = true
+}
+
+func (f *FakeCatalog) ListingLive(_ context.Context, id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failing[id] {
+		return false, fmt.Errorf("catalog unreachable for %s", id)
+	}
+	return !f.hidden[id], nil
+}
+
+// Fail makes the listing state of id unreadable (the catalog errors).
+func (f *FakeCatalog) Fail(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failing == nil {
+		f.failing = map[string]bool{}
+	}
+	f.failing[id] = true
 }

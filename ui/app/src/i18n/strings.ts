@@ -275,6 +275,28 @@ export interface Strings {
   'dash.renewsOn': string;
   'dash.accessUntil': string;
   'dash.onePass': string;
+  'dash.monthlySubscription': string;
+  'dash.renewalCancelledUntil': string;
+  'dash.planPaused': string;
+  'dash.planPausedHint': string;
+  'dash.pausedSince': string;
+  'dash.renewNow': string;
+  'dash.renewOpening': string;
+  'dash.renewInProgress': string;
+  'dash.renewNotReady': string;
+  'dash.renewEnded': string;
+  'dash.renewFailed': string;
+  'dash.renewConfirming': string;
+  'dash.renewDone': string;
+  'pausedCancel.button': string;
+  'pausedCancel.title': string;
+  'pausedCancel.body': string;
+  'pausedCancel.keep': string;
+  'pausedCancel.confirm': string;
+  'pausedCancel.success': string;
+  'pausedCancel.successBody': string;
+  'pausedCancel.error': string;
+  'dash.perMonthRenewing': string;
   'dash.buyNextMonth': string;
   'dash.changePlanOrCancel': string;
   'dash.signInTitle': string;
@@ -364,6 +386,11 @@ export interface Strings {
   'cancel.confirmCheckbox': string;
   'cancel.confirmButton': string;
   'cancel.success': string;
+  'cancel.renewalTitle': string;
+  'cancel.renewalConfirmTitle': string;
+  'cancel.renewalConfirmBody': string;
+  'cancel.renewalSuccess': string;
+  'cancel.renewalSuccessBody': string;
 
   // ---- Usage chart ----
   'usage.title': string;
@@ -491,6 +518,7 @@ export interface Strings {
   'settings.sectionLanguage': string;
   'settings.sectionTheme': string;
   'settings.sectionSubscription': string;
+  'settings.sectionPayments': string;
   'settings.profile': string;
   'settings.name': string;
   'settings.email': string;
@@ -579,6 +607,93 @@ export interface Strings {
   'footer.deals': string;
   'footer.funding': string;
   'settings.sessionManagementUnavailable': string;
+
+  // ---- My work (portfolio) ----
+  'portfolio.tab': string;
+  'portfolio.tabHint': string;
+  'portfolio.title': string;
+  'portfolio.intro': string;
+  'portfolio.privacy': string;
+  'portfolio.loading': string;
+  'portfolio.loadErrorTitle': string;
+  'portfolio.loadErrorBody': string;
+  'portfolio.photos.title': string;
+  'portfolio.photos.count': string;
+  'portfolio.photos.add': string;
+  'portfolio.photos.addHint': string;
+  'portfolio.photos.uploading': string;
+  'portfolio.photos.uploadingMany': string;
+  'portfolio.photos.added': string;
+  'portfolio.photos.empty': string;
+  'portfolio.photos.full': string;
+  'portfolio.photos.alt': string;
+  'portfolio.photos.caption': string;
+  'portfolio.photos.captionPlaceholder': string;
+  'portfolio.photos.open': string;
+  'portfolio.photos.moveEarlier': string;
+  'portfolio.photos.moveLater': string;
+  'portfolio.photos.remove': string;
+  'portfolio.photos.removeLabel': string;
+  'portfolio.photos.removeTitle': string;
+  'portfolio.photos.removeBody': string;
+  'portfolio.photos.removeConfirm': string;
+  'portfolio.photos.removed': string;
+  'portfolio.photos.removeFailed': string;
+  'portfolio.photos.viewTitle': string;
+  'portfolio.photos.broken': string;
+  'portfolio.work.title': string;
+  'portfolio.work.intro': string;
+  'portfolio.work.empty': string;
+  'portfolio.work.add': string;
+  'portfolio.work.entry': string;
+  'portfolio.work.what': string;
+  'portfolio.work.whatPlaceholder': string;
+  'portfolio.work.where': string;
+  'portfolio.work.wherePlaceholder': string;
+  'portfolio.work.when': string;
+  'portfolio.work.whenPlaceholder': string;
+  'portfolio.work.description': string;
+  'portfolio.work.descriptionPlaceholder': string;
+  'portfolio.work.remove': string;
+  'portfolio.work.errTitle': string;
+  'portfolio.work.full': string;
+  'portfolio.links.title': string;
+  'portfolio.links.intro': string;
+  'portfolio.links.empty': string;
+  'portfolio.links.add': string;
+  'portfolio.links.entry': string;
+  'portfolio.links.url': string;
+  'portfolio.links.urlPlaceholder': string;
+  'portfolio.links.label': string;
+  'portfolio.links.labelPlaceholder': string;
+  'portfolio.links.remove': string;
+  'portfolio.links.full': string;
+  'portfolio.link.errEmpty': string;
+  'portfolio.link.errTooLong': string;
+  'portfolio.link.errScheme': string;
+  'portfolio.link.errInvalid': string;
+  'portfolio.link.errCredentials': string;
+  'portfolio.save': string;
+  'portfolio.saving': string;
+  'portfolio.saved': string;
+  'portfolio.unsaved': string;
+  'portfolio.fixErrors': string;
+  'portfolio.charsLeft': string;
+  'portfolio.err.type': string;
+  'portfolio.err.tooLarge': string;
+  'portfolio.err.empty': string;
+  'portfolio.err.invalidImage': string;
+  'portfolio.err.photoLimit': string;
+  'portfolio.err.rateLimited': string;
+  'portfolio.err.storage': string;
+  'portfolio.err.invalidLink': string;
+  'portfolio.err.tooManyLinks': string;
+  'portfolio.err.tooManyWork': string;
+  'portfolio.err.invalidWork': string;
+  'portfolio.err.unknownPhoto': string;
+  'portfolio.err.signIn': string;
+  'portfolio.err.network': string;
+  'portfolio.err.generic': string;
 }
 
 const en: Strings = {
@@ -833,7 +948,7 @@ const en: Strings = {
     "Tell us what you're looking for so we can surface the most relevant roles.",
   'onboard.preferencesHint': "We'll filter out roles that don't match your location and timezone.",
   'onboard.choosePlanHint':
-    'Each payment covers one month and does not renew on its own. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
+    'Renews every month until you cancel. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.targetJobTitle': 'Target job title',
   'onboard.targetJobTitlePlaceholder': 'e.g. Senior Software Engineer',
   'onboard.experienceLevel': 'Experience level',
@@ -878,7 +993,7 @@ const en: Strings = {
   'onboard.country': 'Country',
   'onboard.countryPlaceholder': 'e.g. Kenya',
   'onboard.planUpgradeHint':
-    'Each payment covers one month and does not renew on its own. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
+    'Renews every month until you cancel. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.matchesPerWeek': 'Up to {count} matches per week',
   'onboard.agreeTermsLabel': 'I agree to the',
   'onboard.agreeTermsAnd': 'and',
@@ -929,9 +1044,34 @@ const en: Strings = {
   'dash.preferencesFailed': "Couldn't save preferences.",
   'dash.billing': 'Billing',
   'dash.active': 'Active',
-  'dash.renewsOn': 'Access until',
+  'dash.renewsOn': 'Renews on',
   'dash.accessUntil': 'Access until',
   'dash.onePass': 'one-month pass',
+  'dash.monthlySubscription': 'Monthly subscription',
+  'dash.renewalCancelledUntil': 'Renewal cancelled. Access until',
+  'dash.planPaused': 'Your plan is paused — renew to continue',
+  'dash.planPausedHint':
+    'Your month ended without a renewal, so you are on the free plan for now. Renew and your plan is back at once, for a full month from the day you pay.',
+  'dash.pausedSince': 'Paused since',
+  'dash.renewNow': 'Renew',
+  'dash.renewOpening': 'Opening payment…',
+  'dash.renewInProgress':
+    'A payment request for your renewal is waiting. Approve it on your phone, or try again in a few minutes.',
+  'dash.renewNotReady': 'Your renewal is not ready to pay yet. Try again in a few minutes.',
+  'dash.renewEnded': 'This plan has ended. Choose a plan to subscribe again.',
+  'dash.renewFailed': "We couldn't open the payment. You have not been charged.",
+  'dash.renewConfirming': 'Your payment is being confirmed. Your plan is back in a moment.',
+  'dash.renewDone': 'Your plan is active again.',
+  'pausedCancel.button': 'Cancel plan',
+  'pausedCancel.title': 'Cancel your paused plan?',
+  'pausedCancel.body': "It ends now and you won't be charged. You can subscribe again any time.",
+  'pausedCancel.keep': 'Keep my plan',
+  'pausedCancel.confirm': 'Cancel plan',
+  'pausedCancel.success': 'Your plan is cancelled',
+  'pausedCancel.successBody':
+    "You won't be charged. You are on the free plan, and you can subscribe again any time.",
+  'pausedCancel.error': "We couldn't confirm the cancellation. Please try again in a moment.",
+  'dash.perMonthRenewing': 'a month',
   'dash.buyNextMonth': 'Buy next month',
   'dash.changePlanOrCancel': 'Change plan or cancel →',
   'dash.signInTitle': 'Sign in to continue',
@@ -997,7 +1137,7 @@ const en: Strings = {
   'plan.currentPlan': 'Current plan',
   'plan.newPlan': 'New plan',
   'plan.proratedAmount': 'Prorated amount',
-  'plan.nextBilling': 'Your pass runs until',
+  'plan.nextBilling': 'Your current month runs until',
   'plan.confirmChange': 'Confirm change',
   'plan.changeSuccess': 'Plan changed to {plan}!',
   'plan.changeError': "Couldn't change plan. Try again.",
@@ -1011,14 +1151,22 @@ const en: Strings = {
   'cancel.justPausing': 'Just taking a break',
   'cancel.other': 'Other',
   'cancel.foundJobMessage': "Congratulations! We'll keep your profile in case things change.",
-  'cancel.tooExpensiveHint': 'You can stay on the free plan and buy a month only when you need it.',
-  'cancel.pauseHint': 'Your matches stay here. Buy another month whenever you are ready.',
+  'cancel.tooExpensiveHint':
+    'You can stay on the free plan and pay for a month only when you need it.',
+  'cancel.pauseHint': 'Your matches stay here. Pay for a month again whenever you are ready.',
   'cancel.confirmTitle': 'Stop the reminders?',
   'cancel.confirmBody':
     "Your pass does not renew and you will not be charged again. We'll stop reminding you to buy another month. Your access continues until {date}.",
   'cancel.confirmCheckbox': 'I understand my access continues until the pass ends',
   'cancel.confirmButton': 'Stop reminders',
   'cancel.success': 'Reminders stopped',
+  'cancel.renewalTitle': 'Cancel renewal',
+  'cancel.renewalConfirmTitle': 'Cancel renewal?',
+  'cancel.renewalConfirmBody':
+    "Your subscription will not renew. You keep access until {date} and won't be charged again.",
+  'cancel.renewalSuccess': 'Renewal cancelled',
+  'cancel.renewalSuccessBody':
+    'Your access continues until {date}. You will not be charged again. You can subscribe again any time from Settings.',
 
   'usage.title': 'Usage history',
   'usage.week': 'Week',
@@ -1042,6 +1190,7 @@ const en: Strings = {
   'settings.sectionLanguage': 'Language',
   'settings.sectionTheme': 'Theme',
   'settings.sectionSubscription': 'Subscription',
+  'settings.sectionPayments': 'Payments & language',
   'settings.profile': 'Profile',
   'settings.name': 'Full name',
   'settings.email': 'Email address',
@@ -1134,6 +1283,103 @@ const en: Strings = {
   'footer.deals': 'Deals',
   'footer.funding': 'Funding',
   'settings.sessionManagementUnavailable': 'Session management is not exposed in this release.',
+
+  'portfolio.tab': 'My work',
+  'portfolio.tabHint': 'Photos of your work, past jobs and links',
+  'portfolio.title': 'Show your work',
+  'portfolio.intro':
+    'Add photos of things you have made or done: a hairstyle, a wall you built, a meal you cooked, a farm you looked after. Employers you apply to can see them.',
+  'portfolio.privacy':
+    'Your photos are private. Only you and employers you apply to can see them. We remove the location and other hidden details from every photo.',
+  'portfolio.loading': 'Loading your work…',
+  'portfolio.loadErrorTitle': 'We could not load your work',
+  'portfolio.loadErrorBody': 'Check your connection and try again.',
+  'portfolio.photos.title': 'Photos',
+  'portfolio.photos.count': '{n} of {max} photos',
+  'portfolio.photos.add': 'Add a photo',
+  'portfolio.photos.addHint':
+    'Take a photo or pick one from your phone. JPG, PNG or WebP, up to {mb} MB.',
+  'portfolio.photos.uploading': 'Adding your photo…',
+  'portfolio.photos.uploadingMany': 'Adding photo {n} of {total}…',
+  'portfolio.photos.added': 'Photo added.',
+  'portfolio.photos.empty':
+    'No photos yet. A few clear photos of your work help employers trust you.',
+  'portfolio.photos.full':
+    'You have the most photos you can add ({max}). Remove one to add another.',
+  'portfolio.photos.alt': 'Your work photo {n}',
+  'portfolio.photos.caption': 'What is in this photo?',
+  'portfolio.photos.captionPlaceholder': 'e.g. Braids I did for a wedding',
+  'portfolio.photos.open': 'Open photo {n}',
+  'portfolio.photos.moveEarlier': 'Move photo {n} earlier',
+  'portfolio.photos.moveLater': 'Move photo {n} later',
+  'portfolio.photos.remove': 'Remove',
+  'portfolio.photos.removeLabel': 'Remove photo {n}',
+  'portfolio.photos.removeTitle': 'Remove this photo?',
+  'portfolio.photos.removeBody': 'Employers will not see it any more. You cannot undo this.',
+  'portfolio.photos.removeConfirm': 'Yes, remove it',
+  'portfolio.photos.removed': 'Photo removed.',
+  'portfolio.photos.removeFailed': 'We could not remove the photo. Please try again.',
+  'portfolio.photos.viewTitle': 'Your photo',
+  'portfolio.photos.broken': 'This photo did not load.',
+  'portfolio.work.title': 'Past work',
+  'portfolio.work.intro': 'Jobs or work you have done before, paid or unpaid.',
+  'portfolio.work.empty': 'No past work added yet.',
+  'portfolio.work.add': 'Add past work',
+  'portfolio.work.entry': 'Past work {n}',
+  'portfolio.work.what': 'What did you do?',
+  'portfolio.work.whatPlaceholder': 'e.g. Cook at a hotel',
+  'portfolio.work.where': 'Where',
+  'portfolio.work.wherePlaceholder': 'e.g. Naivasha',
+  'portfolio.work.when': 'When',
+  'portfolio.work.whenPlaceholder': 'e.g. 2019 to 2022',
+  'portfolio.work.description': 'More about it (optional)',
+  'portfolio.work.descriptionPlaceholder':
+    'e.g. Cooked breakfast and lunch for 40 guests every day.',
+  'portfolio.work.remove': 'Remove this work',
+  'portfolio.work.errTitle': 'Say what you did.',
+  'portfolio.work.full': 'You can add up to {max} past jobs.',
+  'portfolio.links.title': 'Links',
+  'portfolio.links.intro':
+    'Your page on Facebook, Instagram, TikTok, YouTube or a website that shows your work.',
+  'portfolio.links.empty': 'No links added yet.',
+  'portfolio.links.add': 'Add a link',
+  'portfolio.links.entry': 'Link {n}',
+  'portfolio.links.url': 'Link',
+  'portfolio.links.urlPlaceholder': 'e.g. instagram.com/your_page',
+  'portfolio.links.label': 'Name for the link (optional)',
+  'portfolio.links.labelPlaceholder': 'e.g. My salon page',
+  'portfolio.links.remove': 'Remove this link',
+  'portfolio.links.full': 'You can add up to {max} links.',
+  'portfolio.link.errEmpty': 'Paste or type the link.',
+  'portfolio.link.errTooLong': 'This link is too long.',
+  'portfolio.link.errScheme': 'Use a web link that starts with http:// or https://.',
+  'portfolio.link.errInvalid': 'This does not look like a web link. Check it and try again.',
+  'portfolio.link.errCredentials': 'Do not put a password in the link.',
+  'portfolio.save': 'Save',
+  'portfolio.saving': 'Saving…',
+  'portfolio.saved': 'Your work is saved.',
+  'portfolio.unsaved': 'You have changes that are not saved yet.',
+  'portfolio.fixErrors': 'Fix the marked boxes, then save again.',
+  'portfolio.charsLeft': '{n} letters left',
+  'portfolio.err.type': 'That file is not a photo we can use. Pick a JPG, PNG or WebP photo.',
+  'portfolio.err.tooLarge': 'That photo is too big. Pick a photo under {mb} MB.',
+  'portfolio.err.empty': 'That file is empty. Pick another photo.',
+  'portfolio.err.invalidImage':
+    'We could not open that photo. Try another one, or take a new photo.',
+  'portfolio.err.photoLimit': 'You have the most photos you can add. Remove one to add another.',
+  'portfolio.err.rateLimited':
+    'You have added many photos in a short time. Wait a while, then try again.',
+  'portfolio.err.storage':
+    'We could not keep your photo just now. Please try again in a few minutes.',
+  'portfolio.err.invalidLink': 'One of your links is not a web link we can use. Check your links.',
+  'portfolio.err.tooManyLinks': 'You have too many links. Remove some, then save.',
+  'portfolio.err.tooManyWork': 'You have too many past jobs. Remove some, then save.',
+  'portfolio.err.invalidWork': 'Check your past work: each one needs to say what you did.',
+  'portfolio.err.unknownPhoto':
+    'One of your photos was removed. We reloaded your work; please save again.',
+  'portfolio.err.signIn': 'Your session has ended. Sign in again, then try again.',
+  'portfolio.err.network': 'No connection. Check your internet and try again.',
+  'portfolio.err.generic': 'Something went wrong. Please try again.',
 };
 
 export const CATALOG: Record<LangCode, Strings> = { en };

@@ -38,6 +38,9 @@ var idempotentProcedures = map[string]struct{}{
 	"AddTalent":          {},
 	"SetMyAvailability":  {},
 	"CreateWorkspace":    {},
+	"CreatePost":         {},
+	"RenewMyPost":        {},
+	"BuyPostPack":        {},
 }
 
 // maxIdempotencyKey bounds the header (the column is varchar(160)).

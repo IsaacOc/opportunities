@@ -77,9 +77,9 @@ func TestSubscriptionHandler_StatusMapping(t *testing.T) {
 			wantPlanValue: "pro",
 		},
 		{
-			name:          "past_due → past_due (still entitled)",
+			name:          "past_due → paused (period ended unpaid; plan kept)",
 			candidate:     &domain.CandidateProfile{Subscription: domain.SubscriptionPastDue, PlanID: "starter"},
-			wantStatus:    "past_due",
+			wantStatus:    "paused",
 			wantPlanValue: "starter",
 		},
 		{
@@ -298,4 +298,94 @@ func TestSubscriptionHandler_OnboardingStatus(t *testing.T) {
 			require.Equal(t, tc.wantMissing, body.Onboarding.Missing, "missing is [] not null when complete")
 		})
 	}
+}
+
+// A subscriber's next charge is billing's period end, not the access end
+// that carried pass days extend; nothing renews, nothing is charged.
+func TestSubscriptionHandler_NextChargeIsBillingsPeriodEnd(t *testing.T) {
+	t.Parallel()
+	billingEnd := time.Date(2027, 1, 3, 12, 0, 0, 0, time.UTC)
+	carry := 5 * 24 * time.Hour
+	access := billingEnd.Add(carry)
+	tests := []struct {
+		name       string
+		candidate  *domain.CandidateProfile
+		wantRenews bool
+		wantCharge string
+		wantAccess string
+	}{
+		{
+			name: "carried pass days: renews on billing's date, access runs on",
+			candidate: &domain.CandidateProfile{Subscription: domain.SubscriptionPaid, PlanID: "starter",
+				BillingSubscriptionID: "sub_1", CurrentPeriodEnd: &access, BillingPeriodEnd: &billingEnd,
+				BillingCarrySeconds: int64(carry / time.Second)},
+			wantRenews: true, wantCharge: billingEnd.Format(time.RFC3339), wantAccess: access.Format(time.RFC3339),
+		},
+		{
+			name: "billing period end not yet mirrored: access end less the carry",
+			candidate: &domain.CandidateProfile{Subscription: domain.SubscriptionPaid, PlanID: "starter",
+				BillingSubscriptionID: "sub_1", CurrentPeriodEnd: &access, BillingCarrySeconds: int64(carry / time.Second)},
+			wantRenews: true, wantCharge: billingEnd.Format(time.RFC3339), wantAccess: access.Format(time.RFC3339),
+		},
+		{
+			name: "renewal cancelled: no next charge",
+			candidate: &domain.CandidateProfile{Subscription: domain.SubscriptionPaid, PlanID: "starter",
+				BillingSubscriptionID: "sub_1", CurrentPeriodEnd: &access, BillingPeriodEnd: &billingEnd,
+				CancelAtPeriodEnd: true},
+			wantAccess: access.Format(time.RFC3339),
+		},
+		{
+			name: "one-month pass: never charged again",
+			candidate: &domain.CandidateProfile{Subscription: domain.SubscriptionPaid, PlanID: "starter",
+				SubscriptionID: "chk_pass", CurrentPeriodEnd: &access},
+			wantAccess: access.Format(time.RFC3339),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := httpmw.NewCandidateAuth(nil)(v1.SubscriptionHandler(v1.SubscriptionDeps{
+				Candidates: &fakeCandidateReader{candidate: tc.candidate},
+			}))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, withCandidate(t, "cand_charge"))
+			require.Equal(t, http.StatusOK, rec.Code)
+			var got v1.MeSubscription
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+			require.Equal(t, tc.wantRenews, got.Renews)
+			require.NotNil(t, got.AccessUntil)
+			require.Equal(t, tc.wantAccess, *got.AccessUntil, "access until stays the period end")
+			if tc.wantCharge == "" {
+				require.Nil(t, got.NextChargeAt)
+				return
+			}
+			require.NotNil(t, got.NextChargeAt)
+			require.Equal(t, tc.wantCharge, *got.NextChargeAt)
+		})
+	}
+}
+
+func TestSubscriptionHandler_PausedSubscription(t *testing.T) {
+	t.Parallel()
+	ended := time.Date(2027, 1, 3, 10, 0, 0, 0, time.UTC)
+	cand := &domain.CandidateProfile{
+		ProfileID: "cand_1", Subscription: domain.SubscriptionPastDue, PlanID: "starter",
+		BillingSubscriptionID: "sub_1", CurrentPeriodEnd: &ended, BillingPeriodEnd: &ended,
+	}
+	cand.ID = "cand_1"
+	h := httpmw.NewCandidateAuth(nil)(v1.SubscriptionHandler(v1.SubscriptionDeps{
+		Candidates: &fakeCandidateReader{candidate: cand},
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, withCandidate(t, "cand_1"))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got v1.MeSubscription
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, "paused", got.Status)
+	require.Equal(t, "subscription", got.Kind)
+	require.False(t, got.Renews)
+	require.Nil(t, got.NextChargeAt, "a paused plan does not renew on its own")
+	require.NotNil(t, got.PausedSince)
+	require.Equal(t, "2027-01-03T10:00:00Z", *got.PausedSince)
+	require.Equal(t, "starter", *got.Plan)
 }

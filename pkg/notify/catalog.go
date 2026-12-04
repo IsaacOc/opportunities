@@ -21,6 +21,9 @@ type Definition struct {
 	// Data maps channel/part type → Go template body.
 	// Email routing expects at least "subject" and "html" (see service-notification emailsmtp).
 	Data map[string]string
+	// Extra is stored on the template next to the description, e.g.
+	// "whatsapp": the Meta-approved template service-notification sends.
+	Extra map[string]any
 }
 
 // Catalog returns every opportunities template that must exist in service-notification.
@@ -55,12 +58,38 @@ func escapeHTMLVars(body string) string {
 	})
 }
 
+// matchesWhatsApp is extra.whatsapp of the match alert templates. A match
+// alert names no channel: service-notification sends it on WhatsApp to a
+// seeker reached by phone, usually outside the 24-hour window, so as the
+// Meta template MetaTemplateMatches with the alert's count as {{1}}. Meta
+// templates are English only (whatsAppTemplateLanguages).
+func matchesWhatsApp() map[string]any {
+	return map[string]any{"whatsapp": map[string]any{
+		"name": MetaTemplateMatches, "language": "en",
+		"languages": whatsAppTemplateLanguages(), "params": []any{"count"},
+	}}
+}
+
+// whatsAppTemplateLanguages maps every notification language to the one
+// language the Meta templates are approved in: English. A Swahili recipient
+// is sent the en template; service-notification falls back to "language"
+// for any language missing here, so it never asks Meta for an unapproved sw
+// template.
+func whatsAppTemplateLanguages() map[string]any {
+	return map[string]any{"en": "en"}
+}
+
+// matchesWhatsAppBody is the "whatsapp" body of the match alert templates: the
+// text of MetaTemplateMatches, which is what a WhatsApp recipient reads.
+const matchesWhatsAppBody = "Hi! You have {{printf \"%.0f\" .count}} new job matches on " + brand.Name + ". See them: {{.dashboard_url}}"
+
 func catalog(cfg Templates) []Definition {
 	return []Definition{
 		{
 			Name:         cfg.Ready(),
 			LanguageCode: "en",
 			Description:  "Per-match alert when match_alerts is enabled (Path A / preference rematch).",
+			Extra:        matchesWhatsApp(),
 			Data: map[string]string{
 				"subject": "A new job matches your CV{{if .title}}: {{.title}}{{end}}",
 				"html": `<!DOCTYPE html>
@@ -72,13 +101,15 @@ func catalog(cfg Templates) []Definition {
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">View matches</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
 </body></html>`,
-				"text": "New match{{if .title}}: {{.title}}{{end}}{{if .company}} at {{.company}}{{end}}.\nOpen: {{.dashboard_url}}\n",
+				"text":     "New match{{if .title}}: {{.title}}{{end}}{{if .company}} at {{.company}}{{end}}.\nOpen: {{.dashboard_url}}\n",
+				"whatsapp": matchesWhatsAppBody,
 			},
 		},
 		{
 			Name:         cfg.Free(),
 			LanguageCode: "en",
 			Description:  "Free-tier match alert (after the free-tier delay): unlocked matches, then a teaser count of the locked ones with an upgrade link.",
+			Extra:        matchesWhatsApp(),
 			Data: map[string]string{
 				"subject": "{{if .matches}}New jobs that match your CV{{else}}{{.teaser}}{{end}}",
 				"html": `<!DOCTYPE html>
@@ -94,13 +125,15 @@ func catalog(cfg Templates) []Definition {
   <p><a href="{{.upgrade_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Upgrade</a></p>{{end}}
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
 </body></html>`,
-				"text": "{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}{{if .matches}}Dashboard: {{.dashboard_url}}\n{{end}}{{if .teaser}}{{.teaser}}: {{.upgrade_url}}\n{{end}}",
+				"text":     "{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}{{if .matches}}Dashboard: {{.dashboard_url}}\n{{end}}{{if .teaser}}{{.teaser}}: {{.upgrade_url}}\n{{end}}",
+				"whatsapp": matchesWhatsAppBody,
 			},
 		},
 		{
 			Name:         cfg.Digest(),
 			LanguageCode: "en",
 			Description:  "Paid/trial match digest: up to 3 highest-scoring unseen matches.",
+			Extra:        matchesWhatsApp(),
 			Data: map[string]string{
 				"subject": "{{if .count}}{{printf \"%.0f\" .count}} new jobs that fit your CV{{else}}New jobs that fit your CV{{end}}",
 				"html": `<!DOCTYPE html>
@@ -120,7 +153,8 @@ func catalog(cfg Templates) []Definition {
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open dashboard</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · You can change digest frequency in Settings</p>
 </body></html>`,
-				"text": "Your top matches ({{if .count}}{{printf \"%.0f\" .count}}{{end}}):\n{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}\nDashboard: {{.dashboard_url}}\n",
+				"text":     "Your top matches ({{if .count}}{{printf \"%.0f\" .count}}{{end}}):\n{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}\nDashboard: {{.dashboard_url}}\n",
+				"whatsapp": matchesWhatsAppBody,
 			},
 		},
 		{
@@ -215,19 +249,50 @@ func catalog(cfg Templates) []Definition {
 			},
 		},
 		{
-			Name:         cfg.PassEndingSoonTemplate(),
+			Name:         cfg.ATSApplicantNewTemplate(),
 			LanguageCode: "en",
-			Description:  "Paid pass ends in 3 days (passes do not renew automatically); variables plan_name, access_until, renew_url, dashboard_url.",
+			// A phone-only poster gets it on WhatsApp, usually outside the 24-hour
+			// window: the Meta utility template MetaTemplateNewApplicant (English only).
+			Extra: map[string]any{"whatsapp": map[string]any{
+				"name": MetaTemplateNewApplicant, "language": "en",
+				"languages": whatsAppTemplateLanguages(), "params": []any{"job_title"},
+			}},
+			Description: "ATS: someone applied to a free job post (to the poster; variables job_title, applicants_url). Email, SMS and WhatsApp bodies: a phone-only poster gets it by phone.",
 			Data: map[string]string{
-				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}",
+				"subject": "New applicant{{if .job_title}} for {{.job_title}}{{end}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>Someone applied{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}.</p>
+  <p>See their profile, shortlist or turn them down, and set up a meeting in your applicants.</p>
+  {{if .applicants_url}}<p><a href="{{.applicants_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">See applicants</a></p>{{end}}
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Never ask an applicant for money.</p>
+</body></html>`,
+				"text":     "Someone applied{{if .job_title}} for {{.job_title}}{{end}}.\nSee your applicants: {{.applicants_url}}\n",
+				"sms":      brand.Name + ": someone applied{{if .job_title}} for {{.job_title}}{{end}}.{{if .applicants_url}} See applicants: {{.applicants_url}}{{else}} See your applicants in Stawi CV Hire.{{end}}",
+				"whatsapp": brand.Name + ": someone applied{{if .job_title}} for {{.job_title}}{{end}}.{{if .applicants_url}} See applicants: {{.applicants_url}}{{else}} See your applicants in Stawi CV Hire.{{end}}",
+			},
+		},
+		{
+			Name:         cfg.PassEndingSoonTemplate(),
+			LanguageCode: "en",
+			Description:  "Paid plan renewal notice. With pay_url: a monthly subscription's renewal is due and could not be charged automatically (pay link). Without: a one-month pass ends in 3 days (passes do not renew). Variables plan_name, access_until, renew_url, pay_url, dashboard_url.",
+			Data: map[string]string{
+				"subject": "{{if .pay_url}}Your {{if .plan_name}}{{.plan_name}} {{end}}renewal is due{{else}}Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+{{if .pay_url}}
+  <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}plan renews every month{{if .access_until}}, and the next month starts on <strong>{{.access_until}}</strong>{{end}}.</p>
+  <p>We could not take this month's payment automatically. Pay it to keep your matches and apply details.</p>
+  <p><a href="{{.pay_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Pay for this month</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Don't want to renew? Cancel the renewal under Billing on your <a href="{{.dashboard_url}}">dashboard</a>.</p>
+{{else}}
   <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}pass ends on <strong>{{.access_until}}</strong>.</p>
   <p>Passes do not renew automatically and you will not be charged. To keep your matches and apply details after that date, buy another month — it starts when this one ends.</p>
   <p><a href="{{.renew_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Renew for another month</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Turn these reminders off under Billing on your <a href="{{.dashboard_url}}">dashboard</a>.</p>
+{{end}}
 </body></html>`,
-				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}. Passes do not renew automatically and you will not be charged.\nRenew for another month: {{.renew_url}}\n",
+				"text": "{{if .pay_url}}Your {{if .plan_name}}{{.plan_name}} {{end}}plan renews every month. We could not take this month's payment automatically.\nPay for this month: {{.pay_url}}\nCancel the renewal under Billing on your dashboard: {{.dashboard_url}}\n{{else}}Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}. Passes do not renew automatically and you will not be charged.\nRenew for another month: {{.renew_url}}\n{{end}}",
 			},
 		},
 		{

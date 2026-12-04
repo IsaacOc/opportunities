@@ -134,7 +134,7 @@ func (r *CandidateRepository) EnsureByProfileID(ctx context.Context, profileID s
 // else. It never writes the billing columns, so a payment activated
 // between the caller's read and this write survives. plan_id (the plan
 // the seeker picked for checkout) is written only while the row holds no
-// entitled tier at write time.
+// plan (entitled or paused) at write time.
 func (r *CandidateRepository) SaveOnboarding(ctx context.Context, c *domain.CandidateProfile) error {
 	if c == nil || c.ID == "" || strings.TrimSpace(c.ProfileID) == "" {
 		return fmt.Errorf("repository: save onboarding: candidate id and profile id required")
@@ -157,7 +157,7 @@ func (r *CandidateRepository) SaveOnboarding(ctx context.Context, c *domain.Cand
 		"needs_sponsorship":   c.NeedsSponsorship,
 		"currency":            c.Currency,
 		"plan_id": gorm.Expr("CASE WHEN subscription IN ? THEN plan_id ELSE ? END",
-			billing.EntitledTiers(), c.PlanID),
+			billing.HeldTiers(), c.PlanID),
 		"updated_at": time.Now().UTC(),
 	}
 	// Optional answers only ever add: a resubmit that leaves the town,
@@ -168,6 +168,9 @@ func (r *CandidateRepository) SaveOnboarding(ctx context.Context, c *domain.Cand
 	}
 	if c.CommWhatsapp {
 		cols["comm_whatsapp"] = true
+	}
+	if c.MatchAlerts {
+		cols["match_alerts"] = true
 	}
 	if len(c.CVContactIDs) > 0 {
 		cols["cv_contact_ids"] = c.CVContactIDs
@@ -216,10 +219,10 @@ func (r *CandidateRepository) ListActive(ctx context.Context, limit int) ([]*dom
 }
 
 // ListPaidActiveAfter returns up to limit ACTIVE candidates entitled to
-// match digests (billing.Entitled: paid, past_due, trial), ordered by id
+// match digests (billing.Entitled: paid, trial), ordered by id
 // and starting after afterID — a keyset page. Pass the last id of one page
-// to read the next; an empty page ends the scan. Free/cancelled are
-// excluded — they use the unpaid weekly jobs digest instead.
+// to read the next; an empty page ends the scan. Free, paused and
+// cancelled are excluded — they use the unpaid weekly jobs digest instead.
 func (r *CandidateRepository) ListPaidActiveAfter(ctx context.Context, afterID string, limit int) ([]*domain.CandidateProfile, error) {
 	if limit <= 0 {
 		limit = 500
@@ -362,6 +365,9 @@ func (r *CandidateRepository) resolveKey(ctx context.Context, key string) (*doma
 // max(now, current pass end), so buying again before the pass ends adds a
 // month instead of discarding the remaining days.
 //
+// A billing subscription id the row is no longer entitled on is cleared
+// in the same update, so the pass is not tied to an ended subscription.
+//
 // Idempotent per subscription id (one per checkout): it only writes when
 // the row is not already paid on subID, so a webhook, the status poll and
 // the reconciler can all fire for one payment without granting twice.
@@ -386,6 +392,18 @@ func (r *CandidateRepository) ActivateSubscription(ctx context.Context, candidat
 		"cancel_at_period_end": false,
 		// Auto-apply remains off until a real automation product ships (all plans).
 		"auto_apply": false,
+		// A billing subscription the row is no longer entitled on (cancelled,
+		// expired, refunded, demoted after its grace) is let go: left in
+		// place its id would let that subscription's late events end or
+		// re-flag this pass, hold back the pass reminders and send a cancel
+		// of the pass to billing. An entitled one stays (checkout refuses a
+		// pass to a subscriber, so this is only a race).
+		"billing_subscription_id": gorm.Expr("CASE WHEN subscription IN ? THEN billing_subscription_id ELSE '' END",
+			billing.EntitledTiers()),
+		"billing_carry_seconds": gorm.Expr("CASE WHEN subscription IN ? THEN billing_carry_seconds ELSE 0 END",
+			billing.EntitledTiers()),
+		"billing_period_end": gorm.Expr("CASE WHEN subscription IN ? THEN billing_period_end ELSE NULL END",
+			billing.EntitledTiers()),
 	}
 	if planID != "" {
 		updates["plan_id"] = planID
@@ -502,11 +520,18 @@ func (r *CandidateRepository) ChangePlan(ctx context.Context, candidateID, newPl
 	})
 }
 
-// FinalizeExpiredCancellations ends up to limit passes whose period is
-// over: opted-out passes become cancelled, the rest fall back to free.
-// Either way plan_id is cleared and the match index returns to free caps,
-// in the same transaction and only for the rows actually ended (a row
-// renewed while the sweep ran is left alone). Safe for cron/reconcile.
+// FinalizeExpiredCancellations ends up to limit paid periods that are
+// over, each sweep in its own transaction with the match caps moved in the
+// same one (only for the rows actually changed: a row renewed while the
+// sweep ran is left alone):
+//   - opted-out passes and subscriptions (and paused subscriptions
+//     cancelled since) become cancelled, plan cleared;
+//   - FinalizeExpiredPaidAccess: other passes fall back to free, other
+//     billing subscriptions are paused;
+//   - a paused row whose paid period has not ended (a past_due mirrored
+//     before pausing waited for the period end) is paid again.
+//
+// Safe for cron/reconcile.
 func (r *CandidateRepository) FinalizeExpiredCancellations(ctx context.Context, limit int) (int64, error) {
 	if limit <= 0 {
 		limit = 100
@@ -516,24 +541,41 @@ func (r *CandidateRepository) FinalizeExpiredCancellations(ctx context.Context, 
 		return n, err
 	}
 	n2, err := r.FinalizeExpiredPaidAccess(ctx, limit)
-	return n + n2, err
+	if err != nil {
+		return n + n2, err
+	}
+	n3, err := r.unpauseUnendedPeriods(ctx, limit)
+	return n + n2 + n3, err
 }
 
-// FinalizeExpiredPaidAccess demotes up to limit entitled passes that were
-// not opted out to free once their period ended.
+// FinalizeExpiredPaidAccess ends up to limit entitled periods that were
+// not opted out once they ended: a one-month pass falls back to free; a
+// billing subscription that was not renewed is paused at once (no grace)
+// and keeps its plan and billing ids, so the dashboard offers the renewal
+// and paying it restores the plan with a full new period.
 func (r *CandidateRepository) FinalizeExpiredPaidAccess(ctx context.Context, limit int) (int64, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	return r.endExpiredPasses(ctx, false, domain.SubscriptionFree, limit)
+	n, err := r.endExpiredPasses(ctx, false, domain.SubscriptionFree, limit)
+	if err != nil {
+		return n, err
+	}
+	n2, err := r.pauseExpiredSubscriptions(ctx, limit)
+	return n + n2, err
 }
 
-// endExpiredPasses moves entitled rows with the given opt-out flag whose
-// pass ended to tier, and resets their match caps to the free ones.
+// endExpiredPasses moves rows with the given opt-out flag whose paid
+// period ended to tier, clears their plan, and resets their match caps to
+// the free ones. Opted out: every held tier (a paused subscription
+// cancelled since included). Not opted out: entitled one-month passes only
+// (billing subscriptions are paused by pauseExpiredSubscriptions).
 func (r *CandidateRepository) endExpiredPasses(ctx context.Context, optedOut bool, tier domain.SubscriptionTier, limit int) (int64, error) {
-	var ended []*domain.CandidateProfile
-	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Raw(`
+	tiers, scope := billing.HeldTiers(), "true"
+	if !optedOut {
+		tiers, scope = billing.EntitledTiers(), "billing_subscription_id = ''"
+	}
+	return r.sweepEnded(ctx, `
 UPDATE candidate_profiles
    SET subscription = ?, plan_id = '', cancel_at_period_end = false, auto_apply = false, updated_at = now()
  WHERE id IN (
@@ -541,13 +583,47 @@ UPDATE candidate_profiles
         WHERE deleted_at IS NULL
           AND subscription IN ?
           AND cancel_at_period_end = ?
+          AND `+scope+`
           AND current_period_end IS NOT NULL
-          AND current_period_end < now()
+          AND current_period_end <= now()
         ORDER BY current_period_end, id
         LIMIT ?
         FOR UPDATE SKIP LOCKED)
-RETURNING id, profile_id`, tier, billing.EntitledTiers(), optedOut, limit).Scan(&ended).Error; err != nil {
-			return fmt.Errorf("repository: end expired passes: %w", err)
+RETURNING id, profile_id`, tier, tiers, optedOut, limit)
+}
+
+// pauseExpiredSubscriptions pauses up to limit entitled billing
+// subscriptions that were not cancelled once the row's paid period (with
+// any carried pass days) ended: the tier becomes the paused one, plan and
+// billing ids stay, and the match caps fall back to the free ones. Billing
+// owns the renewal (invoice, pay link, retries); its billed event or the
+// reconciler's GetSubscription read restores the row once it is paid.
+func (r *CandidateRepository) pauseExpiredSubscriptions(ctx context.Context, limit int) (int64, error) {
+	return r.sweepEnded(ctx, `
+UPDATE candidate_profiles
+   SET subscription = ?, auto_apply = false, updated_at = now()
+ WHERE id IN (
+       SELECT id FROM candidate_profiles
+        WHERE deleted_at IS NULL
+          AND subscription IN ?
+          AND cancel_at_period_end = false
+          AND billing_subscription_id <> ''
+          AND current_period_end IS NOT NULL
+          AND current_period_end <= now()
+        ORDER BY current_period_end, id
+        LIMIT ?
+        FOR UPDATE SKIP LOCKED)
+RETURNING id, profile_id`, domain.SubscriptionPastDue, billing.EntitledTiers(), limit)
+}
+
+// sweepEnded runs one period-end sweep statement (RETURNING id,
+// profile_id) and resets the match caps of the rows it changed to the
+// free ones, in one transaction.
+func (r *CandidateRepository) sweepEnded(ctx context.Context, stmt string, args ...any) (int64, error) {
+	var ended []*domain.CandidateProfile
+	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Raw(stmt, args...).Scan(&ended).Error; err != nil {
+			return fmt.Errorf("repository: end expired periods: %w", err)
 		}
 		if len(ended) == 0 {
 			return nil
@@ -556,8 +632,7 @@ RETURNING id, profile_id`, tier, billing.EntitledTiers(), optedOut, limit).Scan(
 		for _, c := range ended {
 			keys = append(keys, matchKeys(c)...)
 		}
-		// Free-proof caps (1/day, 3/week).
-		return syncIndexCaps(tx, keys, 1, 3)
+		return syncIndexCaps(tx, keys, freeDailyCap, freeWeeklyCap)
 	})
 	if err != nil {
 		return 0, err
@@ -565,7 +640,45 @@ RETURNING id, profile_id`, tier, billing.EntitledTiers(), optedOut, limit).Scan(
 	return int64(len(ended)), nil
 }
 
-// ClaimPassReminders claims up to limit "your pass ends soon" notices:
+// unpauseUnendedPeriods makes up to limit paused rows whose paid period
+// has not ended paid again, with their plan's match caps. A row is paused
+// only once its period ended; this repairs rows a past_due marked before
+// that rule (the old dunning tier), so no payer loses paid time.
+func (r *CandidateRepository) unpauseUnendedPeriods(ctx context.Context, limit int) (int64, error) {
+	var rows []*domain.CandidateProfile
+	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Raw(`
+UPDATE candidate_profiles
+   SET subscription = ?, updated_at = now()
+ WHERE id IN (
+       SELECT id FROM candidate_profiles
+        WHERE deleted_at IS NULL
+          AND subscription = ?
+          AND billing_subscription_id <> ''
+          AND current_period_end > now()
+        ORDER BY id
+        LIMIT ?
+        FOR UPDATE SKIP LOCKED)
+RETURNING id, profile_id, plan_id`, domain.SubscriptionPaid, domain.SubscriptionPastDue, limit).Scan(&rows).Error; err != nil {
+			return fmt.Errorf("repository: unpause unended periods: %w", err)
+		}
+		for _, c := range rows {
+			daily, weekly := planCaps(c.PlanID)
+			if err := syncIndexCaps(tx, matchKeys(c), daily, weekly); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(rows)), nil
+}
+
+// ClaimPassReminders claims up to limit "your pass ends soon" notices
+// (one-month passes only: a billing subscription renews, and billing's
+// renewal reminder carries the pay link):
 // entitled passes ending in [now, now+lead) whose holder did not opt out
 // and that have no reminder for this pass period yet. Each claimed row is
 // stamped with its period end in the same statement, so concurrent or
@@ -584,6 +697,7 @@ UPDATE candidate_profiles
         WHERE deleted_at IS NULL
           AND subscription IN ?
           AND cancel_at_period_end = false
+          AND billing_subscription_id = ''
           AND current_period_end >= ?
           AND current_period_end < ?
           AND pass_reminder_for IS DISTINCT FROM current_period_end
@@ -626,6 +740,7 @@ UPDATE candidate_profiles
         WHERE deleted_at IS NULL
           AND subscription <> ?
           AND cancel_at_period_end = false
+          AND billing_subscription_id = ''
           AND current_period_end < ?
           AND current_period_end >= ?
           AND pass_expired_notice_for IS DISTINCT FROM current_period_end
