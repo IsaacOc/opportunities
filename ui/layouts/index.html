@@ -48,8 +48,32 @@
       <h2 id="fresh-h-ssr" class="text-4xl">Fresh this morning</h2>
       <a href="/jobs/" class="link">Browse all jobs</a>
     </div>
-    <ul class="list-rows mt-6" aria-hidden="true">
-      {{ range seq 8 }}<li class="flex gap-4 py-5"><span class="skeleton h-12 w-12 shrink-0 rounded-leaf-sm"></span><span class="flex flex-1 flex-col gap-2.5 pt-1"><span class="skeleton h-4 w-3/5"></span><span class="skeleton h-3.5 w-2/5"></span></span></li>{{ end }}
+    <ul class="mt-6 grid lg:grid-cols-2 lg:gap-x-12 [&>li:last-child]:border-b [&>li]:border-t [&>li]:border-b-0">
+      {{- $roles := slice
+        (dict "mono" "S" "title" "Software & IT Engineering" "org" "Tech & Remote Roles" "loc" "Kenya, Nigeria, South Africa" "q" "software")
+        (dict "mono" "A" "title" "Accounting, Finance & Audit" "org" "Banking & Corporate" "loc" "Nairobi, Lagos, Kampala, Accra" "q" "accountant")
+        (dict "mono" "H" "title" "Healthcare, Nursing & Medical" "org" "Hospitals & Health NGOs" "loc" "Kenya, Uganda, South Africa" "q" "nurse")
+        (dict "mono" "P" "title" "Project Management & NGOs" "org" "Development & UN Agencies" "loc" "East & West Africa" "q" "project+manager")
+        (dict "mono" "M" "title" "Sales, Marketing & Growth" "org" "Commercial & B2B" "loc" "Nigeria, Kenya, Ghana" "q" "sales")
+        (dict "mono" "L" "title" "Drivers, Logistics & Supply Chain" "org" "Transport & Operations" "loc" "Kenya, Uganda, Tanzania" "q" "driver")
+        (dict "mono" "C" "title" "Customer Support & Admin" "org" "Operations & Office" "loc" "Remote & Hybrid · Africa" "q" "customer+support")
+        (dict "mono" "E" "title" "Education, Teaching & Training" "org" "Schools & Universities" "loc" "Kenya, Uganda, Nigeria, Ghana" "q" "teacher")
+      -}}
+      {{- range $roles }}
+      <li class="border-b border-muted last:border-b-0">
+        <a href="/search/?q={{ .q }}" class="group grid grid-cols-[3rem_minmax(0,1fr)] items-start gap-x-4 gap-y-1 rounded-lg py-5 outline-offset-[-3px] sm:grid-cols-[3rem_minmax(0,1fr)_auto]">
+          <span class="grid h-12 w-12 shrink-0 place-items-center rounded-leaf-sm bg-surface-muted text-lg font-bold text-brand-ink" aria-hidden="true">{{ .mono }}</span>
+          <span class="min-w-0">
+            <span class="block break-words text-[1.0625rem] font-semibold leading-snug text-main [overflow-wrap:anywhere] group-hover:text-brand-ink group-hover:underline group-hover:underline-offset-[3px] sm:text-lg">{{ .title }}</span>
+            <span class="mt-0.5 block break-words text-sm text-secondary [overflow-wrap:anywhere]">{{ .org }}</span>
+          </span>
+          <span class="col-start-2 flex flex-wrap gap-x-3 text-sm text-secondary sm:col-start-3 sm:block sm:text-right">
+            <span class="block font-semibold text-main sm:whitespace-nowrap">{{ .loc }}</span>
+            <span class="block sm:whitespace-nowrap">Explore</span>
+          </span>
+        </a>
+      </li>
+      {{- end }}
     </ul>
   </section>
 </div>
