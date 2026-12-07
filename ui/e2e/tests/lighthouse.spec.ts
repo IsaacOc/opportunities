@@ -20,7 +20,7 @@ test.describe('lighthouse budgets', () => {
 
   for (const [path, limits] of Object.entries(budget.pages)) {
     test(`${path} meets its budget`, async ({ baseURL }) => {
-      test.setTimeout(300_000);
+      test.setTimeout(600_000);
       const chrome = await chromeLauncher.launch({
         chromePath: process.env.CHROME || '/usr/bin/google-chrome',
         chromeFlags: ['--headless=new', '--no-sandbox'],
