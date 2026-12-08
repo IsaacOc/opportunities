@@ -9,14 +9,62 @@ import { countryName } from '@/utils/listing';
 const SAMPLE = 8;
 
 const FEATURED_ROLES = [
-  { mono: 'S', title: 'Software & IT Engineering', org: 'Tech & Remote Roles', loc: 'Kenya, Nigeria, South Africa', q: 'software' },
-  { mono: 'A', title: 'Accounting, Finance & Audit', org: 'Banking & Corporate', loc: 'Nairobi, Lagos, Kampala, Accra', q: 'accountant' },
-  { mono: 'H', title: 'Healthcare, Nursing & Medical', org: 'Hospitals & Health NGOs', loc: 'Kenya, Uganda, South Africa', q: 'nurse' },
-  { mono: 'P', title: 'Project Management & NGOs', org: 'Development & UN Agencies', loc: 'East & West Africa', q: 'project+manager' },
-  { mono: 'M', title: 'Sales, Marketing & Growth', org: 'Commercial & B2B', loc: 'Nigeria, Kenya, Ghana', q: 'sales' },
-  { mono: 'L', title: 'Drivers, Logistics & Supply Chain', org: 'Transport & Operations', loc: 'Kenya, Uganda, Tanzania', q: 'driver' },
-  { mono: 'C', title: 'Customer Support & Admin', org: 'Operations & Office', loc: 'Remote & Hybrid · Africa', q: 'customer+support' },
-  { mono: 'E', title: 'Education, Teaching & Training', org: 'Schools & Universities', loc: 'Kenya, Uganda, Nigeria, Ghana', q: 'teacher' },
+  {
+    mono: 'S',
+    title: 'Software & IT Engineering',
+    org: 'Tech & Remote Roles',
+    loc: 'Kenya, Nigeria, South Africa',
+    q: 'software',
+  },
+  {
+    mono: 'A',
+    title: 'Accounting, Finance & Audit',
+    org: 'Banking & Corporate',
+    loc: 'Nairobi, Lagos, Kampala, Accra',
+    q: 'accountant',
+  },
+  {
+    mono: 'H',
+    title: 'Healthcare, Nursing & Medical',
+    org: 'Hospitals & Health NGOs',
+    loc: 'Kenya, Uganda, South Africa',
+    q: 'nurse',
+  },
+  {
+    mono: 'P',
+    title: 'Project Management & NGOs',
+    org: 'Development & UN Agencies',
+    loc: 'East & West Africa',
+    q: 'project+manager',
+  },
+  {
+    mono: 'M',
+    title: 'Sales, Marketing & Growth',
+    org: 'Commercial & B2B',
+    loc: 'Nigeria, Kenya, Ghana',
+    q: 'sales',
+  },
+  {
+    mono: 'L',
+    title: 'Drivers, Logistics & Supply Chain',
+    org: 'Transport & Operations',
+    loc: 'Kenya, Uganda, Tanzania',
+    q: 'driver',
+  },
+  {
+    mono: 'C',
+    title: 'Customer Support & Admin',
+    org: 'Operations & Office',
+    loc: 'Remote & Hybrid · Africa',
+    q: 'customer+support',
+  },
+  {
+    mono: 'E',
+    title: 'Education, Teaching & Training',
+    org: 'Schools & Universities',
+    loc: 'Kenya, Uganda, Nigeria, Ghana',
+    q: 'teacher',
+  },
 ];
 
 /**
@@ -92,7 +140,9 @@ export default function HomeLiveJobs() {
                     </span>
                   </span>
                   <span className="col-start-2 flex flex-wrap gap-x-3 text-sm text-secondary sm:col-start-3 sm:block sm:text-right">
-                    <span className="block font-semibold text-main sm:whitespace-nowrap">{r.loc}</span>
+                    <span className="block font-semibold text-main sm:whitespace-nowrap">
+                      {r.loc}
+                    </span>
                     <span className="block sm:whitespace-nowrap">Explore</span>
                   </span>
                 </a>
