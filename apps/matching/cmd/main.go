@@ -361,6 +361,8 @@ func main() {
 		ATSReport:        cfg.MessageTemplateATSReport,
 		PassEndingSoon:   cfg.MessageTemplatePassEndingSoon,
 		PassEnded:        cfg.MessageTemplatePassEnded,
+
+		WhatsAppFreeTeaser: cfg.WhatsAppTemplateFreeTeaser,
 	}
 	// Send asks for a recipient's language only where these templates
 	// have text in it (English otherwise); the catalog says which.
@@ -406,12 +408,27 @@ func main() {
 		Shortlist: matching.NewStore(sqlDB),
 		MinScore:  cfg.MatchingMinScore,
 	}
+	acceptsEmail := func(ctx context.Context, candidateID string) bool {
+		if sqlDB == nil {
+			return false
+		}
+		ok, err := candidatestore.AcceptsEmail(ctx, sqlDB, candidateID)
+		return err == nil && ok
+	}
 	matchAlerts := &alerts.Dispatcher{
-		Notify:      notificationCli,
-		Templates:   notifyTemplates,
-		ProfileID:   profileIDForCandidate,
-		SiteURL:     cfg.PublicSiteURL,
-		UpgradeURL:  adminv1.ResolvePlansURL(cfg.PlansURL, cfg.PublicSiteURL),
+		Notify:    notificationCli,
+		Templates: notifyTemplates,
+		ProfileID: profileIDForCandidate,
+		SiteURL:   cfg.PublicSiteURL,
+		MinScore:  cfg.MatchingAlertMinScore,
+		Claims:    matching.NewStore(sqlDB),
+		Country: func(ctx context.Context, candidateID string) string {
+			p, err := candidatestore.LoadSeekerProfile(ctx, sqlDB, candidateID)
+			if err != nil || p == nil {
+				return ""
+			}
+			return p.HomeCountry
+		},
 		FreeTier:    freeGate,
 		DB:          dbFn,
 		WantsAlerts: wantsMatchAlerts,
@@ -419,13 +436,8 @@ func main() {
 		RestoreFirstMatch: func(ctx context.Context, candidateID string) error {
 			return candidatestore.RestoreFirstMatchAlert(ctx, sqlDB, candidateID)
 		},
-		WantsFirstMatch: func(ctx context.Context, candidateID string) bool {
-			if sqlDB == nil {
-				return false
-			}
-			ok, err := candidatestore.AcceptsEmail(ctx, sqlDB, candidateID)
-			return err == nil && ok
-		},
+		WantsFirstMatch: acceptsEmail,
+		WantsTeaser:     acceptsEmail,
 	}
 	// WhatsApp assistant (off unless its flag is on):
 	// apps/matching/cmd/whatsapp.go.
@@ -1421,6 +1433,7 @@ func main() {
 					Weights:         matching.DefaultWeights(),
 					Since:           30 * 24 * time.Hour,
 					DefaultMinScore: cfg.MatchingMinScore,
+					AlertMinScore:   cfg.MatchingAlertMinScore,
 					SemanticRecall:  cfg.MatchingSemanticRecall,
 					MaxDistance:     cfg.MatchingSemanticMaxDistance,
 					HardCountries:   cfg.MatchingHardGeo,
@@ -2017,5 +2030,7 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		PostIntakeHelp: cfg.MessageTemplatePostIntakeHelp,
 		PostIntakePay:  cfg.MessageTemplatePostIntakePay,
 		PostExpiring:   cfg.MessageTemplatePostExpiring,
+
+		WhatsAppFreeTeaser: cfg.WhatsAppTemplateFreeTeaser,
 	}
 }
