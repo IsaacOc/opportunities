@@ -25,6 +25,7 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/optout"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/setupmode"
@@ -80,9 +81,9 @@ func TestAdminStoreCallsRunAsTheAPIRole(t *testing.T) {
 			SeenAt: now.Add(-seen), Attributes: map[string]any{}})
 		require.NoError(t, cerr)
 	}
-	require.NoError(t, owner.Exec(`UPDATE sources SET waiting_state = 'robots_disallowed', waiting_since = ? WHERE id = 'closed'`, now.Add(-20*day)).Error)
+	require.NoError(t, owner.Exec(`UPDATE sources SET waiting_state = 'opted_out', waiting_since = ? WHERE id = 'closed'`, now.Add(-20*day)).Error)
 	require.NoError(t, owner.Exec(`INSERT INTO crawl_runs (id, source_id, status, started_at, jobs_found, completed_at, truncated)
-		VALUES (?, 'closed', 'completed', ?, 0, ?, 'robots_disallowed')`, xid.New().String(), now.Add(-6*time.Hour), now.Add(-5*time.Hour)).Error)
+		VALUES (?, 'closed', 'completed', ?, 0, ?, 'opted_out')`, xid.New().String(), now.Add(-6*time.Hour), now.Add(-5*time.Hour)).Error)
 	policy := jobqueue.ExpiryPolicy{ClosedGrace: 14 * day}
 	_, err = seed.ExpireStale(ctx, policy, now)
 	require.NoError(t, err)
@@ -112,6 +113,7 @@ func TestAdminStoreCallsRunAsTheAPIRole(t *testing.T) {
 	store := jobqueue.New(apiDB).WithProductDB(productDB)
 	sources := repository.NewSourceRepository(apiDB)
 	recipes := repository.NewRecipeRepository(apiDB).WithProductDB(productDB)
+	optOuts := optout.NewRepository(apiDB)
 	require.NoError(t, stock.LoadDir("../../../definitions/stock-recipes"))
 
 	asAPI(t, "settings list/set/reset", func(c context.Context) error {
@@ -131,6 +133,20 @@ func TestAdminStoreCallsRunAsTheAPIRole(t *testing.T) {
 			return err
 		}
 		_, err := audit.List(c, adminaudit.Filter{})
+		return err
+	})
+	asAPI(t, "opt-out list add/list/remove", func(c context.Context) error {
+		e, err := optout.NewEntry("domain", "optedout.example", "the site asked", time.Time{}, "op")
+		if err != nil {
+			return err
+		}
+		if err := optOuts.Create(c, e); err != nil {
+			return err
+		}
+		if _, err := optOuts.List(c); err != nil {
+			return err
+		}
+		_, err = optOuts.Delete(c, e.ID)
 		return err
 	})
 	asAPI(t, "catalog commands list/load/release", func(c context.Context) error {

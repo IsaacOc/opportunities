@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 )
@@ -259,13 +261,17 @@ func TestSourceDiscoveredKeepsExistingSource(t *testing.T) {
 	}
 }
 
-// A discovered link to a career site whose employer's terms forbid crawling
-// mints no source, even on a host other employers share; another employer's
-// site on that host still does.
-func TestSourceDiscoveredSkipsTermsForbiddenOracleSite(t *testing.T) {
+// A discovered link to a career site on the opt-out list mints no source,
+// even on a host other employers share; another employer's site on that host
+// still does. A site whose terms once kept it out is not skipped for that.
+func TestSourceDiscoveredSkipsOptedOutSite(t *testing.T) {
+	optOuts := crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList([]crawlpolicy.OptOutRule{
+		{Kind: crawlpolicy.OptOutURLPrefix, Value: "https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1"},
+	}))
 	for u, want := range map[string]int{
 		"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/38332": 0,
 		"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_5001/job/12": 1,
+		"https://www.brightermonday.co.ke/listings/accountant-1":                                1,
 	} {
 		repo := newFakeUpserter()
 		repo.rows["s-origin"] = &domain.Source{
@@ -273,7 +279,7 @@ func TestSourceDiscoveredSkipsTermsForbiddenOracleSite(t *testing.T) {
 			BaseURL:   "https://example.com",
 			Status:    domain.SourceActive,
 		}
-		h := NewSourceDiscoveredHandler(repo, nil)
+		h := NewSourceDiscoveredHandler(repo, nil).WithOptOuts(optOuts)
 		env := eventsv1.NewEnvelope(eventsv1.TopicSourcesDiscovered, eventsv1.SourceDiscoveredV1{
 			DiscoveredURL: u,
 			SourceID:      "s-origin",
@@ -286,5 +292,28 @@ func TestSourceDiscoveredSkipsTermsForbiddenOracleSite(t *testing.T) {
 		if len(repo.upserts) != want {
 			t.Errorf("%s: upserts=%v, want %d", u, repo.upserts, want)
 		}
+	}
+}
+
+type brokenOptOuts struct{}
+
+func (brokenOptOuts) OptOutList(context.Context) (crawlpolicy.OptOutList, error) {
+	return crawlpolicy.OptOutList{}, errors.New("db down")
+}
+
+// An unreadable opt-out list fails the event (redelivered), minting nothing.
+func TestSourceDiscoveredRetriesWhenOptOutListUnreadable(t *testing.T) {
+	repo := newFakeUpserter()
+	repo.rows["s-origin"] = &domain.Source{BaseModel: domain.BaseModel{ID: "s-origin"}, BaseURL: "https://example.com", Status: domain.SourceActive}
+	h := NewSourceDiscoveredHandler(repo, nil).WithOptOuts(brokenOptOuts{})
+	raw, _ := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicSourcesDiscovered, eventsv1.SourceDiscoveredV1{
+		DiscoveredURL: "https://jobs.newboard.example/", SourceID: "s-origin"}))
+	rm := json.RawMessage(raw)
+	err := h.Execute(context.Background(), &rm)
+	if !errors.Is(err, crawlpolicy.ErrOptOutUnavailable) {
+		t.Fatalf("err = %v, want ErrOptOutUnavailable", err)
+	}
+	if len(repo.upserts) != 0 {
+		t.Fatalf("upserts = %v", repo.upserts)
 	}
 }

@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
@@ -69,8 +71,9 @@ func (d *countingDoer) Do(*http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(d.body))}, nil
 }
 
-// A paused source's frontier URLs are deferred without a fetch, and a URL
-// robots.txt closes is deferred instead of retried: neither is lost.
+// A paused source's frontier URLs are deferred without a fetch, and a URL on
+// the opt-out list is deferred instead of retried: neither is lost.
+// robots.txt disallowing it would not matter.
 func TestRunOne_SkipsPausedSourcesAndClosedURLs(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := testhelpers.PostgresContainerNoMigrate(t, ctx)
@@ -85,7 +88,11 @@ func TestRunOne_SkipsPausedSourcesAndClosedURLs(t *testing.T) {
 
 	doer := &countingDoer{body: "User-agent: *\nDisallow: /closed/\n"}
 	fr := &fakeFrontier{}
-	h := NewHandler(Deps{Frontier: fr, Sources: sources, Fetcher: httpx.NewClientFromDoer(doer, "opportunities-bot/2.0").RespectRobots(), MaxAttempts: 3})
+	optOuts := crawlpolicy.StaticOptOuts(crawlpolicy.NewOptOutList([]crawlpolicy.OptOutRule{
+		{Kind: crawlpolicy.OptOutURLPrefix, Value: "https://active.example.org/closed"},
+	}))
+	h := NewHandler(Deps{Frontier: fr, Sources: sources, MaxAttempts: 3,
+		Fetcher: httpx.NewClientFromDoer(doer, "opportunities-bot/2.0").HonourCrawlDelay().WithOptOuts(optOuts)})
 
 	h.runOne(ctx, frontier.URL{URLID: "u1", SourceID: "paused", CanonicalURL: "https://paused.example.org/job/1"})
 	require.Zero(t, doer.hits, "a paused source's URL is not fetched")
@@ -93,8 +100,22 @@ func TestRunOne_SkipsPausedSourcesAndClosedURLs(t *testing.T) {
 	require.Empty(t, fr.completed, "deferred, not completed")
 
 	h.runOne(ctx, frontier.URL{URLID: "u2", SourceID: "active", CanonicalURL: "https://active.example.org/closed/1"})
-	require.Equal(t, 1, doer.hits, "only robots.txt was fetched")
+	require.Zero(t, doer.hits, "nothing is fetched from an opted-out URL, robots.txt included")
 	require.Contains(t, fr.deferred, "u2")
 	require.Empty(t, fr.completed)
-	require.Empty(t, fr.failed, "a robots-closed URL spends no attempt")
+	require.Empty(t, fr.failed, "an opted-out URL spends no attempt")
+
+	// An unreadable list defers too: nothing fetched, no attempt spent.
+	h = NewHandler(Deps{Frontier: fr, Sources: sources, MaxAttempts: 3,
+		Fetcher: httpx.NewClientFromDoer(doer, "opportunities-bot/2.0").WithOptOuts(brokenOptOuts{})})
+	h.runOne(ctx, frontier.URL{URLID: "u3", SourceID: "active", CanonicalURL: "https://active.example.org/job/3"})
+	require.Zero(t, doer.hits)
+	require.Contains(t, fr.deferred, "u3")
+	require.Empty(t, fr.failed, "an unreadable opt-out list spends no attempt")
+}
+
+type brokenOptOuts struct{}
+
+func (brokenOptOuts) OptOutList(context.Context) (crawlpolicy.OptOutList, error) {
+	return crawlpolicy.OptOutList{}, errors.New("db down")
 }
