@@ -464,6 +464,7 @@ func main() {
 		ProfileID:       profileIDForCandidate,
 		PublicSiteURL:   cfg.PublicSiteURL,
 		Alerts:          matchAlerts,
+		Paid:            freeGate.Paid,
 	})
 	// CV scorer is free tools + pipeline (works when embedding/inference is configured).
 	var cvScorer *cv.Scorer
@@ -1425,6 +1426,7 @@ func main() {
 			ProfileID:       profileIDForCandidate,
 			PublicSiteURL:   cfg.PublicSiteURL,
 			Hidden:          feedbackStore,
+			Enabled:         cfg.WeeklyJobsDigestEnabled,
 		})))
 
 	// POST /_admin/matches/weekly_digest ΓÇö Trustage digest cron (schedule
