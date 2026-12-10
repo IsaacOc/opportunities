@@ -1189,16 +1189,21 @@ func main() {
 		log.Fatal("billing: payment gateway enabled but BILLING_WEBHOOK_SECRET is empty ΓÇö refusing to start (the activation webhook would be unauthenticated)")
 	}
 
-	// Payment currency + message language on the caller's own profile
-	// (service-profile, read and written with the caller's token). Without
-	// PROFILE_SERVICE_URI prices follow the country only and
-	// /me/preferences answers 503.
+	// Payment currency + message language on the caller's own profile,
+	// read and written with matching's own service-account credentials (a
+	// seeker token lacks the profile audience) on a short-timeout client:
+	// the read sits on the checkout path. Without PROFILE_SERVICE_URI prices
+	// follow the country only and /me/preferences answers 503.
 	var prefs httpv1.CurrencyPreference
-	prefStore := preferences.NewStore(ctx, cfg.ProfileServiceURI)
+	prefStore, prefErr := preferences.NewServiceStore(ctx, &cfg, cfg.ProfileServiceURI)
+	switch {
+	case prefErr != nil:
+		log.WithError(prefErr).Warn("preferences: profile client unavailable — prices follow the country only")
+	case prefStore == nil:
+		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
+	}
 	if prefStore != nil {
 		prefs = prefStore
-	} else {
-		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
 	}
 	var prefHandlerStore httpv1.PreferenceStore
 	if prefStore != nil {
