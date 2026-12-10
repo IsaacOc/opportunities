@@ -7,6 +7,9 @@ import (
 	"os"
 	"strings"
 	"time"
+	// The image may ship no zoneinfo: interview times are shown to seekers in
+	// their country's zone (notify.LocalSlot).
+	_ "time/tzdata"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
