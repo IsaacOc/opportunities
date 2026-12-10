@@ -34,11 +34,73 @@ type jobsAdmin struct {
 func registerJobsAdmin(mux *http.ServeMux, db func(ctx context.Context, readOnly bool) *gorm.DB) {
 	a := &jobsAdmin{db: db}
 	mux.HandleFunc("GET /admin/ops/overview", requireAdmin(a.handleOpsOverview))
-	mux.HandleFunc("GET /admin/opportunities", requireAdmin(a.handleList))
-	mux.HandleFunc("GET /admin/opportunities/{slug}", requireAdmin(a.handleGet))
+	// Moderators (requireModerator) list, read, release and reject posts
+	// held for review, nothing else; owners and admins keep every route.
+	mux.HandleFunc("GET /admin/opportunities", adminOrModerator(a.handleList, a.handleHeldList))
+	mux.HandleFunc("GET /admin/opportunities/{slug}", adminOrModerator(a.handleGet, a.handleHeldGet))
 	mux.HandleFunc("PATCH /admin/opportunities/{slug}", requireAdmin(a.handlePatch))
-	mux.HandleFunc("DELETE /admin/opportunities/{slug}", requireAdmin(a.handleDelete))
-	mux.HandleFunc("POST /admin/opportunities/{slug}/unhide", requireAdmin(a.handleUnhide))
+	mux.HandleFunc("DELETE /admin/opportunities/{slug}", adminOrModerator(a.handleDelete, heldOnly(a.handleDelete)))
+	mux.HandleFunc("POST /admin/opportunities/{slug}/unhide", adminOrModerator(a.handleUnhide, heldOnly(a.handleUnhide)))
+}
+
+// errNotHeld: a moderator asked to change a listing that is not held for
+// review.
+var errNotHeld = errors.New("only posts held for review can be released or rejected by a moderator")
+
+type heldOnlyKey struct{}
+
+// heldOnly marks a release or rejection that may only end a hold (a
+// moderator's): the change is refused, in its transaction, unless the
+// listing was held when it was read.
+func heldOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h(w, r.WithContext(context.WithValue(r.Context(), heldOnlyKey{}, true)))
+	}
+}
+
+// errAlreadyDecided: a moderator repeated the decision that ended the hold
+// (a double click, a retry after a lost response). The transaction rolls
+// back and the request answers 200 with the post's current state.
+var errAlreadyDecided = errors.New("the post is already in the state asked for")
+
+func checkHeldOnly(ctx context.Context, ch jobqueue.VisibilityChange) error {
+	if only, _ := ctx.Value(heldOnlyKey{}).(bool); only && !ch.WasHeld() {
+		if !ch.Changed {
+			return errAlreadyDecided
+		}
+		return errNotHeld
+	}
+	return nil
+}
+
+// handleHeldList is a moderator's list: the held posts only, whatever the
+// query asks for.
+func (a *jobsAdmin) handleHeldList(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	q.Del("hidden")
+	q.Set("held", "true")
+	r2 := r.Clone(r.Context())
+	r2.URL.RawQuery = q.Encode()
+	a.handleList(w, r2)
+}
+
+// handleHeldGet is a moderator's read of one listing: held posts only.
+func (a *jobsAdmin) handleHeldGet(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	row, err := a.loadBySlug(r.Context(), slug)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "load_failed", err.Error())
+		return
+	}
+	if row == nil {
+		writeError(w, http.StatusNotFound, "not_found", "opportunity not found")
+		return
+	}
+	if !jobqueue.IsHeld(row.Hidden, row.HiddenReason) {
+		writeError(w, http.StatusForbidden, "forbidden", errNotHeld.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, toAdminOpportunity(row))
 }
 
 // adminOpportunity is the wire shape for operator review (includes hidden).
@@ -399,9 +461,14 @@ func (a *jobsAdmin) handleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	// The hide and, for a held free post (a moderator's "Reject"), the
 	// poster's notice commit together.
+	var ch jobqueue.VisibilityChange
 	err := a.db(r.Context(), false).WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		ch, err := jobqueue.SetListingVisibilityDB(r.Context(), tx, slug, true, reason)
+		var err error
+		ch, err = jobqueue.SetListingVisibilityDB(r.Context(), tx, slug, true, reason)
 		if err != nil {
+			return err
+		}
+		if err := checkHeldOnly(r.Context(), ch); err != nil {
 			return err
 		}
 		return jobqueue.NotifyPosterDB(r.Context(), tx, ch)
@@ -412,6 +479,14 @@ func (a *jobsAdmin) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, jobqueue.ErrListingChanged):
 		writeListingChanged(w)
+		return
+	case errors.Is(err, errNotHeld):
+		writeError(w, http.StatusForbidden, "forbidden", err.Error())
+		return
+	case errors.Is(err, errAlreadyDecided):
+		state := map[string]any{"hidden": ch.PriorHidden, "reason": ch.PriorReason, "unchanged": true}
+		finish(state)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "slug": slug, "hidden": ch.PriorHidden, "reason": ch.PriorReason})
 		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "delete_failed", err.Error())
@@ -434,9 +509,14 @@ func (a *jobsAdmin) handleUnhide(w http.ResponseWriter, r *http.Request) {
 	// The release, for an employer listing its approval stamp (which also
 	// queues its embed), and for a held free post the poster's notice
 	// commit together.
+	var ch jobqueue.VisibilityChange
 	err := a.db(r.Context(), false).WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		ch, err := jobqueue.SetListingVisibilityDB(r.Context(), tx, slug, false, "")
+		var err error
+		ch, err = jobqueue.SetListingVisibilityDB(r.Context(), tx, slug, false, "")
 		if err != nil {
+			return err
+		}
+		if err := checkHeldOnly(r.Context(), ch); err != nil {
 			return err
 		}
 		if err := jobqueue.MarkEmployerListingApprovedDB(r.Context(), tx, ch.CanonicalID); err != nil {
@@ -456,6 +536,13 @@ func (a *jobsAdmin) handleUnhide(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, jobqueue.ErrListingChanged):
 		writeListingChanged(w)
+		return
+	case errors.Is(err, errNotHeld):
+		writeError(w, http.StatusForbidden, "forbidden", err.Error())
+		return
+	case errors.Is(err, errAlreadyDecided):
+		finish(map[string]any{"hidden": ch.PriorHidden, "unchanged": true})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "slug": slug, "hidden": ch.PriorHidden})
 		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "unhide_failed", err.Error())

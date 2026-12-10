@@ -25,6 +25,7 @@ import (
 	"github.com/pitabwire/util"
 	"github.com/rs/xid"
 
+	"github.com/stawi-opportunities/opportunities/apps/api/moderationapi"
 	"github.com/stawi-opportunities/opportunities/pkg/analytics"
 	"github.com/stawi-opportunities/opportunities/pkg/counters"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
@@ -97,6 +98,13 @@ type apiConfig struct {
 	AdminKetoObject     string `env:"ADMIN_KETO_OBJECT" envDefault:""`
 	AdminKetoPermission string `env:"ADMIN_KETO_PERMISSION" envDefault:"crawl_operate"`
 
+	// AdminExtraResourceAudiences are further token audiences (comma-separated
+	// URLs) the moderation API (OpportunitiesAdminService) accepts besides
+	// OAUTH2_RESOURCE_AUDIENCE: the admin console's tokens carry the audience
+	// of the manifest's audience_path, <api>/opportunities. Keto still decides
+	// every call.
+	AdminExtraResourceAudiences string `env:"ADMIN_EXTRA_RESOURCE_AUDIENCES" envDefault:""`
+
 	// FlagRateLimitPerMinute caps POST /opportunities/{slug}/flag per client
 	// IP per minute on each replica. 0 disables the limit.
 	FlagRateLimitPerMinute int `env:"FLAG_RATE_LIMIT_PER_MINUTE" envDefault:"10"`
@@ -163,6 +171,30 @@ func main() {
 		}
 	}
 
+	// Frame service — pulls in DatastoreManager which gives us the
+	// CNPG pool the rest of the platform uses, and serves the mux below
+	// (svc.Run) with the /livez, /readyz and /healthz probes beside it.
+	ctx, svc := frame.NewServiceWithContext(ctx,
+		frame.WithConfig(&cfg),
+		frame.WithDatastore(),
+	)
+	defer svc.Stop(ctx)
+
+	// Setup Job only (argv setup / DO_SETUP): publish the service_opportunities
+	// permission manifest and the Stawi CV admin manifest to tenancy, then
+	// exit. The api owns that namespace (service account opportunities_api).
+	// It migrates nothing: matching's setup owns the product schema, the
+	// moderation tables included.
+	if frame.ShouldRunSetup(&cfg) {
+		sd := moderationapi.ServiceDescriptor()
+		svc.Init(ctx, frame.WithPermissionRegistration(sd), frame.WithAdminRegistration(sd))
+		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {
+			log.WithError(err).Fatal("api: setup plan failed")
+		}
+		log.Info("api: setup complete (permissions + admin manifest)")
+		return
+	}
+
 	// Load the opportunity-kinds registry. Prefer the R2-backed
 	// definitions loader (admin can edit kind YAMLs in the cluster);
 	// fall back to the on-disk ConfigMap when R2 isn't configured so
@@ -189,15 +221,6 @@ func main() {
 		}
 		log.WithField("kinds", reg.Known()).Info("opportunity registry: loaded from disk")
 	}
-
-	// Frame service — pulls in DatastoreManager which gives us the
-	// CNPG pool the rest of the platform uses, and serves the mux below
-	// (svc.Run) with the /livez, /readyz and /healthz probes beside it.
-	ctx, svc := frame.NewServiceWithContext(ctx,
-		frame.WithConfig(&cfg),
-		frame.WithDatastore(),
-	)
-	defer svc.Stop(ctx)
 
 	// Subscribe to definitions.changed.v1 broadcasts so this replica
 	// picks up admin edits within seconds (vs. the 5-min refresh tick).
@@ -376,6 +399,9 @@ func main() {
 	}
 	svc.AddCleanupMethod(flagLimiter.Close)
 	registerFlagsAdmin(ctx, mux, jm, pool.DB, flagLimiter, svc.SecurityManager(), cfg.SourceAdminEnabled)
+	if cfg.SourceAdminEnabled {
+		mountModerationAPI(ctx, mux, svc, pool, &cfg)
+	}
 	registerPostRoutes(ctx, mux, jobqueue.New(pool.DB), svc.SecurityManager())
 
 	mux.HandleFunc("GET /admin/variants/rejected", requireAdmin(variantsRejectedHandler(pool.DB)))
