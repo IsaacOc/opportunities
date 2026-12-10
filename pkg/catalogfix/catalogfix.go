@@ -37,6 +37,8 @@ type Report struct {
 	Categories int `json:"categories"`
 	Countries  int `json:"countries"`
 	Regions    int `json:"regions"`
+	// TitleEmployers counts "Role at Employer" titles split from their employer.
+	TitleEmployers int `json:"title_employers"`
 	// ProcurementNotices counts job rows hidden as procurement notices.
 	ProcurementNotices int `json:"procurement_notices"`
 	// Mojibake counts rows whose double-encoded text was repaired.
@@ -72,6 +74,10 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	}
 	if rep.Titles, err = fixTitles(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: titles: %w", err)
+	}
+	// After fixTitles: the split reads the cleaned title.
+	if rep.TitleEmployers, err = fixTitleEmployers(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: title employers: %w", err)
 	}
 	if rep.Locations, err = fixPlaceholderCountries(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: locations: %w", err)
