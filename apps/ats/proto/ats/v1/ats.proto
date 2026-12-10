@@ -1009,6 +1009,11 @@ message GetPostingConfigResponse {
   // True where the caller may pay by card in USD instead (usd_cents) of the
   // local price: send currency "USD" with the checkout.
   bool usd_card = 16;
+  // True when paid posting (longer lengths, packs, renewals) can be bought
+  // here. False while payments are not wired (paid choices answer
+  // UNAVAILABLE) and whenever enabled is false: clients then offer only
+  // the free post.
+  bool paid_available = 17;
 }
 
 message CreatePostRequest {

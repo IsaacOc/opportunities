@@ -5826,7 +5826,12 @@ type GetPostingConfigResponse struct {
 	Currency string `protobuf:"bytes,15,opt,name=currency,proto3" json:"currency,omitempty"`
 	// True where the caller may pay by card in USD instead (usd_cents) of the
 	// local price: send currency "USD" with the checkout.
-	UsdCard       bool `protobuf:"varint,16,opt,name=usd_card,json=usdCard,proto3" json:"usd_card,omitempty"`
+	UsdCard bool `protobuf:"varint,16,opt,name=usd_card,json=usdCard,proto3" json:"usd_card,omitempty"`
+	// True when paid posting (longer lengths, packs, renewals) can be bought
+	// here. False while payments are not wired (paid choices answer
+	// UNAVAILABLE) and whenever enabled is false: clients then offer only
+	// the free post.
+	PaidAvailable bool `protobuf:"varint,17,opt,name=paid_available,json=paidAvailable,proto3" json:"paid_available,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5962,6 +5967,13 @@ func (x *GetPostingConfigResponse) GetCurrency() string {
 func (x *GetPostingConfigResponse) GetUsdCard() bool {
 	if x != nil {
 		return x.UsdCard
+	}
+	return false
+}
+
+func (x *GetPostingConfigResponse) GetPaidAvailable() bool {
+	if x != nil {
+		return x.PaidAvailable
 	}
 	return false
 }
@@ -7319,7 +7331,7 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\rbusiness_name\x18\v \x01(\tR\fbusinessNameJ\x04\b\t\x10\n" +
 	"J\x04\b\n" +
 	"\x10\vR\rcontact_phoneR\x0econtact_method\"\x19\n" +
-	"\x17GetPostingConfigRequest\"\xe4\x04\n" +
+	"\x17GetPostingConfigRequest\"\x8b\x05\n" +
 	"\x18GetPostingConfigResponse\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x18\n" +
 	"\ablocker\x18\x02 \x01(\tR\ablocker\x12!\n" +
@@ -7336,7 +7348,8 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x06prices\x18\r \x03(\v2\x11.ats.v1.PostPriceR\x06prices\x12-\n" +
 	"\acredits\x18\x0e \x03(\v2\x13.ats.v1.PostCreditsR\acredits\x12\x1a\n" +
 	"\bcurrency\x18\x0f \x01(\tR\bcurrency\x12\x19\n" +
-	"\busd_card\x18\x10 \x01(\bR\ausdCardJ\x04\b\x03\x10\x04R\x0fverified_phones\"\x9c\x01\n" +
+	"\busd_card\x18\x10 \x01(\bR\ausdCard\x12%\n" +
+	"\x0epaid_available\x18\x11 \x01(\bR\rpaidAvailableJ\x04\b\x03\x10\x04R\x0fverified_phones\"\x9c\x01\n" +
 	"\x11CreatePostRequest\x12%\n" +
 	"\x04post\x18\x01 \x01(\v2\x11.ats.v1.PostInputR\x04post\x12#\n" +
 	"\rduration_days\x18\x02 \x01(\x05R\fdurationDays\x12\x1f\n" +
