@@ -2,6 +2,7 @@ package postreview_test
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,4 +75,62 @@ func TestMessage_HeldNoticeWithoutContactIsNotSendable(t *testing.T) {
 	require.False(t, ok)
 	_, ok = postreview.Message(postreview.NoticeRecord{ID: "x", Kind: "unknown", ContactID: "c"}, "https://s.test")
 	require.False(t, ok)
+}
+
+func TestMessage_ReleasedNoticeTellsThePosterItIsLive(t *testing.T) {
+	row := postreview.NoticeRecord{ID: "r1", Kind: postreview.KindReleased, JobID: "job1", ProfileID: "poster-1",
+		Title: "Cook needed", Slug: "cook-needed-ab12"}
+	msg, ok := postreview.Message(row, "https://stawicv.test")
+	require.True(t, ok)
+	require.Equal(t, "r1", msg.ID)
+	require.Equal(t, notify.DefaultTemplatePostReviewReleased, msg.Template)
+	require.Equal(t, "poster-1", msg.ProfileID, "the poster is reached through their profile's contacts")
+	require.Empty(t, msg.ContactID)
+	require.Equal(t, "Cook needed", msg.Variables["job_title"])
+	require.Equal(t, "https://stawicv.test/jobs/cook-needed-ab12/", msg.Variables["job_url"])
+	require.Empty(t, msg.Channel, "a poster is a user: their own channel choice applies, as for other user notices")
+}
+
+func TestMessage_RejectedNoticeGivesThePosterTheReason(t *testing.T) {
+	long := strings.Repeat("é", postreview.MaxReasonRunes+50)
+	cases := []struct{ name, stored, want string }{
+		{"moderator reason", "rejected: asks applicants for a fee", "asks applicants for a fee"},
+		{"empty moderator reason", "rejected:", ""},
+		{"internal code", "operator_removed", ""},
+		{"free text without the rejected prefix", "duplicate post", ""},
+		{"a hold reason", "held: new poster review", ""},
+		{"long reason is cut to the cap", "rejected: " + long, strings.Repeat("é", postreview.MaxReasonRunes)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row := postreview.NoticeRecord{ID: "r2", Kind: postreview.KindRejected, ProfileID: "poster-2", Title: "Cook", Reason: tc.stored}
+			msg, ok := postreview.Message(row, "https://stawicv.test")
+			require.True(t, ok)
+			require.Equal(t, notify.DefaultTemplatePostReviewRejected, msg.Template)
+			require.Equal(t, "poster-2", msg.ProfileID)
+			require.Equal(t, tc.want, msg.Variables["reason"])
+			require.Empty(t, msg.Channel)
+		})
+	}
+}
+
+func TestClampReason_TrimsAndCutsOnCharacters(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"short", "  fee  ", "fee"},
+		{"at the cap", strings.Repeat("a", postreview.MaxReasonRunes), strings.Repeat("a", postreview.MaxReasonRunes)},
+		{"over the cap", strings.Repeat("a", postreview.MaxReasonRunes+1), strings.Repeat("a", postreview.MaxReasonRunes)},
+		{"multibyte not split", strings.Repeat("ü", postreview.MaxReasonRunes+3), strings.Repeat("ü", postreview.MaxReasonRunes)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, postreview.ClampReason(tc.in))
+		})
+	}
+}
+
+func TestMessage_PosterNoticeWithoutProfileIsNotSendable(t *testing.T) {
+	for _, kind := range []string{postreview.KindReleased, postreview.KindRejected} {
+		_, ok := postreview.Message(postreview.NoticeRecord{ID: "x", Kind: kind}, "https://s.test")
+		require.False(t, ok, kind)
+	}
 }

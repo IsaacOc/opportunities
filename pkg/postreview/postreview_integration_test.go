@@ -512,3 +512,36 @@ func TestDrainHandler_BehindRequireAdminAdmitsTheTrustageServiceCaller(t *testin
 		})
 	}
 }
+
+func TestSender_DeliversPosterDecisionsByProfile(t *testing.T) {
+	capture, s, db := newSender(t)
+	require.NoError(t, postreview.EnqueueDecision(db, postreview.Decision{
+		Kind: postreview.KindReleased, JobID: "job-5", ProfileID: "poster-5", Slug: "cook-1", Title: "Cook",
+	}))
+	require.NoError(t, postreview.EnqueueDecision(db, postreview.Decision{
+		Kind: postreview.KindRejected, JobID: "job-6", ProfileID: "poster-6", Title: "Guard", Reason: "rejected: asks for a fee",
+	}))
+	require.NoError(t, postreview.EnqueueDecision(db, postreview.Decision{Kind: postreview.KindReleased, JobID: "job-7"}),
+		"a listing with no poster queues nothing")
+
+	// With moderators configured, a poster row is still sent as is, never
+	// fanned out like a hold.
+	s.Moderators = []string{"mod-1", "mod-2"}
+	res, err := s.Drain(context.Background(), 50)
+	require.NoError(t, err)
+	require.Equal(t, postreview.DrainResult{Claimed: 2, Sent: 2}, res)
+	byProfile := map[string]*notificationv1.Notification{}
+	for _, m := range capture.take() {
+		byProfile[m.GetRecipient().GetProfileId()] = m
+		require.Empty(t, m.GetRecipient().GetContactId())
+		require.Empty(t, m.GetType(), "no channel is forced on a poster: their own choice applies")
+	}
+	require.Len(t, byProfile, 2)
+	var rows []postreview.NoticeRecord
+	require.NoError(t, db.Find(&rows).Error)
+	require.Len(t, rows, 2, "no moderator rows were created from poster notices")
+	require.Equal(t, notify.DefaultTemplatePostReviewReleased, byProfile["poster-5"].GetTemplate())
+	require.Equal(t, "https://stawicv.test/jobs/cook-1/", byProfile["poster-5"].GetPayload().GetFields()["job_url"].GetStringValue())
+	require.Equal(t, notify.DefaultTemplatePostReviewRejected, byProfile["poster-6"].GetTemplate())
+	require.Equal(t, "asks for a fee", byProfile["poster-6"].GetPayload().GetFields()["reason"].GetStringValue())
+}
