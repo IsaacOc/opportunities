@@ -20,6 +20,10 @@ type CandidatesConfig struct {
 	R2SecretAccessKey string `env:"R2_SECRET_ACCESS_KEY" envDefault:""`
 	R2Endpoint        string `env:"R2_ENDPOINT"          envDefault:""`
 	R2ArchiveBucket   string `env:"R2_ARCHIVE_BUCKET"    envDefault:"product-opportunities-archive"`
+	// R2AttachmentsBucket is the applications app's attachments bucket: the
+	// account delete removes a seeker's attachment files from it. Unset: a
+	// delete is refused while the seeker has attachment files.
+	R2AttachmentsBucket string `env:"R2_ATTACHMENTS_BUCKET" envDefault:""`
 
 	// AI inference back-end (OpenAI-compatible).
 	// InferenceProvider: nvidia | google | custom (see pkg/extraction).
@@ -281,6 +285,11 @@ type CandidatesConfig struct {
 	// When set, CV-discovered emails/phones are Ensure'd onto the profile
 	// (canonical contact store for checkout, notify, login). Empty skips sync.
 	ProfileServiceURI string `env:"PROFILE_SERVICE_URI" envDefault:""`
+	// ATSServiceURI is the Stawi CV Hire ATS (opportunities-ats). The account
+	// delete withdraws and anonymises the seeker's applications to employers
+	// there, and the export lists them, with the seeker's own token (no
+	// service credentials). Unset: account delete is refused.
+	ATSServiceURI string `env:"ATS_SERVICE_URI" envDefault:""`
 	// NotificationServiceURI is service-notification. Candidate-facing
 	// messages use NotificationService.Send (same client setup as profile).
 	NotificationServiceURI string `env:"NOTIFICATION_SERVICE_URI" envDefault:""`
