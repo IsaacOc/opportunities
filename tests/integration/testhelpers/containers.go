@@ -267,6 +267,7 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 		&jobqueue.OpportunityRecord{},
 		&jobqueue.OpportunityIdentityRecord{},
 		&jobqueue.OpportunityDedupeKeyRecord{},
+		&jobqueue.OpportunityListingKeyRecord{},
 		&jobqueue.OpportunitySourceRecord{},
 		&jobqueue.EmployerListingRecord{},
 		&postreview.NoticeRecord{},
