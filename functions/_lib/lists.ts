@@ -11,7 +11,18 @@
 
 import { apiGet, cacheNamespace, isPreviewHost, siteUrl, type Env } from './env';
 import { decodeEntities, escapeHtml, jsonForScript } from './job-page';
-import { buildId, isEmptyList, isListVariant, islandSearch, stylesheetPreload } from './build';
+import {
+  buildId,
+  forVisitor,
+  NEAR_PROBE,
+  visitorCacheKey,
+  isEmptyList,
+  isListVariant,
+  islandSearch,
+  nearCacheKey,
+  stylesheetPreload,
+  visitorNear,
+} from './build';
 import type { IslandEnv, Need, Rendered } from '../../ui/app/src/ssr/entry';
 
 const CACHE = 'public, max-age=60, s-maxage=120, stale-while-revalidate=600';
@@ -65,32 +76,57 @@ export async function serveIsland(
   const text = await shell.text();
   const fallback = () => preview(new Response(text, shell), url, spec.indexParams);
 
-  // Keyed by build (cached HTML must never outlive the bundles it
-  // references) and only by the query params the islands read, so utm_*
-  // and other noise share one cached page.
-  const cache = (caches as unknown as { default: Cache }).default;
   const search = islandSearch(url);
-  const key = new Request(
-    `${url.origin}${url.pathname}${search}${search ? '&' : '?'}__build=${encodeURIComponent(buildId(text))}${cacheNamespace(ctx.env, request)}`,
-    { method: 'GET' }
-  );
-  const hit = await cache.match(key);
-  if (hit) return preview(hit, url, spec.indexParams);
-
   const dataset = mountDataset(text, spec.mountId);
   if (!dataset) {
     console.error(`serveIsland: no #${spec.mountId} in the shell`);
     return fallback();
   }
+  // The default listing is ordered by the visitor's country, then Africa
+  // (the API's near parameter). The island reads it from data-near, so the
+  // browser's own requests (later pages, refetches) keep the same order.
+  const near = visitorNear(request);
+  if (near) dataset.near = near;
   const env: IslandEnv = { pathname: url.pathname, search, dataset };
+  let needs: Need[];
+  try {
+    needs = spec.needs(env);
+  } catch (err) {
+    console.error('serveIsland: falling back to the static shell', err);
+    return fallback();
+  }
+  if (needs.length === 0) return fallback();
+  // A page is ordered by the visitor when its request would carry near for
+  // an African visitor (the default listing). A visitor outside Africa gets
+  // that page in the generic order, which an African visitor does not see
+  // at the same URL: it is visitor-ordered too, under the generic bucket.
+  let ordered = !!nearCacheKey(needs[0]?.params);
+  if (!ordered && !near) {
+    try {
+      ordered = !!nearCacheKey(spec.needs({ ...env, dataset: { ...dataset, near: NEAR_PROBE } })[0]?.params);
+    } catch {
+      ordered = false;
+    }
+  }
+  const nearKey = visitorCacheKey(ordered, near);
+
+  // Keyed by build (cached HTML must never outlive the bundles it
+  // references), by the visitor bucket when the order depends on it, and
+  // only by the query params the islands read, so utm_* and other noise
+  // share one cached page.
+  const cache = (caches as unknown as { default: Cache }).default;
+  const key = new Request(
+    `${url.origin}${url.pathname}${search}${search ? '&' : '?'}__build=${encodeURIComponent(buildId(text))}${nearKey}${cacheNamespace(ctx.env, request)}`,
+    { method: 'GET' }
+  );
+  const hit = await cache.match(key);
+  if (hit) return preview(forVisitor(hit, nearKey), url, spec.indexParams);
 
   let rendered: Rendered;
   let heading: { title: string; crumb: string } | null = null;
   let empty = false;
   let shared = false;
   try {
-    const needs = spec.needs(env);
-    if (needs.length === 0) return fallback();
     const data = await Promise.all(
       needs.map(async (n) => {
         const res = await apiGet(ctx.env, `${n.path}?${new URLSearchParams(n.params)}`);
@@ -128,7 +164,14 @@ export async function serveIsland(
     .on('noscript[data-nojs-note]', { element: (el) => void el.remove() })
     // The island no longer fetches its first page, so drop the preload.
     .on('head > link[rel="preload"][as="fetch"]', { element: (el) => void el.remove() })
-    .on(`#${spec.mountId}`, { element: (el) => void el.setInnerContent(rendered.html, { html: true }) })
+    .on(`#${spec.mountId}`, {
+      element: (el) => {
+        el.setInnerContent(rendered.html, { html: true });
+        // The browser island orders its own requests by the same visitor country.
+        // Only on a page cached per bucket, and only an African bucket.
+        if (near && nearKey) el.setAttribute('data-near', near);
+      },
+    })
     // Category pages: the real name in the h1, breadcrumb and <title>.
     .on('[data-listing-title]', { element: (el) => void (heading && el.setInnerContent(heading.title)) })
     .on('nav[aria-label="Breadcrumb"] [aria-current="page"]', {
@@ -156,8 +199,10 @@ export async function serveIsland(
   const notFound = empty && shared;
   if (empty) headers.set('X-Robots-Tag', notFound ? 'noindex' : 'noindex, follow');
   const out = new Response(page.body, { status: notFound ? 404 : 200, headers });
+  // The cached copy stays public (caches.default stores nothing private);
+  // the visitor gets a private one when the order is theirs.
   if (request.method === 'GET') ctx.waitUntil(cache.put(key, out.clone()));
-  return preview(out, url, spec.indexParams);
+  return preview(forVisitor(out, nearKey), url, spec.indexParams);
 }
 
 /** Robots for the response: previews never indexed; list variants noindex, follow. */

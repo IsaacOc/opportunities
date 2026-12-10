@@ -1,4 +1,5 @@
-import { countryName } from '@/utils/countryName';
+// Relative imports only: the Pages Functions import this file (listingState).
+import { countryName } from '../utils/countryName';
 
 /** Onboarding's "Remote (anywhere)" choice: no country, preferred_regions ["remote"]. */
 export const REMOTE_ONLY = 'REMOTE';
@@ -18,7 +19,11 @@ export const EAST_AFRICA: { code: string; name: string }[] = [
   { code: 'ER', name: 'Eritrea' },
 ];
 
-/** The rest of Africa, alphabetical. */
+/**
+ * The rest of Africa, alphabetical, territories included. With EAST_AFRICA it
+ * is the API's list (market.AfricaCountries); ui/e2e/unit/african-countries
+ * keeps the two equal.
+ */
 export const REST_OF_AFRICA: { code: string; name: string }[] = [
   { code: 'DZ', name: 'Algeria' },
   { code: 'AO', name: 'Angola' },
@@ -48,11 +53,14 @@ export const REST_OF_AFRICA: { code: string; name: string }[] = [
   { code: 'ML', name: 'Mali' },
   { code: 'MR', name: 'Mauritania' },
   { code: 'MU', name: 'Mauritius' },
+  { code: 'YT', name: 'Mayotte' },
   { code: 'MA', name: 'Morocco' },
   { code: 'MZ', name: 'Mozambique' },
   { code: 'NA', name: 'Namibia' },
   { code: 'NE', name: 'Niger' },
   { code: 'NG', name: 'Nigeria' },
+  { code: 'RE', name: 'Réunion' },
+  { code: 'SH', name: 'Saint Helena' },
   { code: 'ST', name: 'São Tomé and Príncipe' },
   { code: 'SN', name: 'Senegal' },
   { code: 'SC', name: 'Seychelles' },
@@ -61,11 +69,17 @@ export const REST_OF_AFRICA: { code: string; name: string }[] = [
   { code: 'SD', name: 'Sudan' },
   { code: 'TG', name: 'Togo' },
   { code: 'TN', name: 'Tunisia' },
+  { code: 'EH', name: 'Western Sahara' },
   { code: 'ZM', name: 'Zambia' },
   { code: 'ZW', name: 'Zimbabwe' },
 ];
 
-const AFRICAN = new Set([...EAST_AFRICA, ...REST_OF_AFRICA].map((c) => c.code));
+/** Every African country and territory code. */
+export const AFRICAN_COUNTRY_CODES: readonly string[] = [...EAST_AFRICA, ...REST_OF_AFRICA].map(
+  (c) => c.code
+);
+
+const AFRICAN = new Set(AFRICAN_COUNTRY_CODES);
 
 /** True for the ISO-2 code of an African country. */
 export function isAfricanCountry(code: string): boolean {

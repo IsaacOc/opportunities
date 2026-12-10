@@ -1,4 +1,4 @@
-import { islandQuery } from '../../ui/app/src/components/listing/listingState';
+import { islandQuery, nearBucket } from '../../ui/app/src/components/listing/listingState';
 
 // Edge-cache key helpers for server-rendered HTML.
 
@@ -60,3 +60,50 @@ export function isEmptyList(first: unknown): boolean {
   const results = (first as { results?: unknown } | null)?.results;
   return Array.isArray(results) && results.length === 0;
 }
+
+/**
+ * The visitor's country bucket from Cloudflare's CF-IPCountry: the code for
+ * an African country, '' for everyone else (listingState.nearBucket).
+ */
+export function visitorNear(request: Request): string {
+  return nearBucket(request.headers.get('cf-ipcountry'));
+}
+
+/**
+ * Edge-cache key part for a rendered list page: the visitor bucket when the
+ * page's first request is ordered by it (the default listing, params.near),
+ * '' otherwise, so a filtered page stays one entry for every visitor.
+ */
+export function nearCacheKey(params: Record<string, string> | undefined): string {
+  return params?.near ? `&__near=${encodeURIComponent(params.near)}` : '';
+}
+
+/** An African bucket, to ask a spec whether a page would be ordered by the visitor. */
+export const NEAR_PROBE = 'KE';
+
+/**
+ * Edge-cache key part for a page ordered by the visitor (the default
+ * listing): its bucket, or "-" for the generic order every visitor outside
+ * Africa gets. '' for a page whose order is the same for everyone.
+ */
+export function visitorCacheKey(ordered: boolean, near: string): string {
+  return ordered ? `&__near=${encodeURIComponent(near || '-')}` : '';
+}
+
+/**
+ * The response for a page served from or into the edge cache. A page
+ * ordered by the visitor's country (nearKey set, the generic bucket
+ * included) goes out private: only
+ * caches.default, keyed by the bucket, may share it. A URL-keyed shared
+ * cache (a zone cache rule, which ignores Vary) would otherwise serve one
+ * country's order to everyone, as apps/api/cmd/cache_headers.go notes for
+ * the API. Every other page keeps its public headers.
+ */
+export function forVisitor(res: Response, nearKey: string): Response {
+  if (!nearKey) return res;
+  const out = new Response(res.body, res);
+  out.headers.set('Cache-Control', VISITOR_CACHE);
+  return out;
+}
+
+const VISITOR_CACHE = 'private, max-age=60, stale-while-revalidate=600';

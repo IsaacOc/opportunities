@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { isListVariant, islandSearch, stylesheetPreload } from '../../../functions/_lib/build';
+import {
+  forVisitor,
+  isListVariant,
+  islandSearch,
+  nearCacheKey,
+  stylesheetPreload,
+  visitorCacheKey,
+  visitorNear,
+} from '../../../functions/_lib/build';
 import { categorySlugFromPath } from '../../app/src/components/listing/listingState';
 
 describe('list page cache key params', () => {
@@ -82,5 +90,58 @@ describe('isListVariant', () => {
     expect(c('?kind=scholarship')).toBe(false);
     expect(c('?kind=scholarship&page=2')).toBe(true);
     expect(c('?q=nurse')).toBe(true);
+  });
+});
+
+describe('visitor country in the list cache key', () => {
+  const req = (country?: string) =>
+    new Request('https://x/jobs/', country === undefined ? {} : { headers: { 'CF-IPCountry': country } });
+
+  it('buckets CF-IPCountry: an African country is its own bucket, anything else shares one', () => {
+    expect(visitorNear(req('KE'))).toBe('KE');
+    expect(visitorNear(req('ng'))).toBe('NG');
+    expect(visitorNear(req('US'))).toBe('');
+    expect(visitorNear(req('XX'))).toBe('');
+    expect(visitorNear(req('T1'))).toBe('');
+    expect(visitorNear(req(''))).toBe('');
+    expect(visitorNear(req())).toBe('');
+  });
+
+  it('keys a page by the bucket only when its first request is ordered by it', () => {
+    expect(nearCacheKey({ kind: 'job', sort: 'recent', limit: '25', near: 'KE' })).toBe('&__near=KE');
+    expect(nearCacheKey({ kind: 'job', sort: 'recent', limit: '25' })).toBe('');
+    expect(nearCacheKey({ kind: 'job', category: 'data', sort: 'recent', limit: '25' })).toBe('');
+    expect(nearCacheKey(undefined)).toBe('');
+  });
+});
+
+describe('visitor-ordered pages are never shared by a URL-keyed cache', () => {
+  const page = () =>
+    new Response('<html></html>', {
+      headers: { 'Cache-Control': 'public, max-age=60, s-maxage=120, stale-while-revalidate=600', 'X-Test': '1' },
+    });
+
+  it('serves a page ordered by the visitor country as private', async () => {
+    const out = forVisitor(page(), '&__near=KE');
+    expect(out.headers.get('Cache-Control')).toBe('private, max-age=60, stale-while-revalidate=600');
+    expect(out.headers.get('Cache-Control')).not.toContain('s-maxage');
+    expect(out.headers.get('X-Test')).toBe('1');
+    expect(await out.text()).toBe('<html></html>');
+  });
+
+  it('keys the default listing by bucket, the generic order included', () => {
+    expect(visitorCacheKey(true, 'KE')).toBe('&__near=KE');
+    expect(visitorCacheKey(true, '')).toBe('&__near=-');
+    expect(visitorCacheKey(false, '')).toBe('');
+    expect(visitorCacheKey(false, 'KE')).toBe('');
+    // The generic default page differs from what an African visitor sees
+    // at the same URL, so it goes out private as well.
+    expect(forVisitor(page(), visitorCacheKey(true, '')).headers.get('Cache-Control')).toMatch(/^private/);
+  });
+
+  it('leaves every other page public', () => {
+    const res = page();
+    expect(forVisitor(res, '')).toBe(res);
+    expect(forVisitor(page(), '').headers.get('Cache-Control')).toContain('s-maxage=120');
   });
 });
